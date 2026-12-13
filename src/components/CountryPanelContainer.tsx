@@ -1,7 +1,16 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { useAtlas } from '../state/AtlasContext';
 import { computePopoverPosition, type PopoverCoordinates } from '../utils/popoverPosition';
-import { CountryPanelContent } from './CountryPanelContent';
+import { CountryPanelContent, type PanelDragHandlers } from './CountryPanelContent';
 
 let cachedDisplayTransitionSupport: boolean | undefined;
 
@@ -51,6 +60,21 @@ async function closeDialogAnimated(dialog: HTMLDialogElement): Promise<void> {
   }
 }
 
+function clampToViewport(
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  margin = 8,
+): { left: number; top: number } {
+  const maxLeft = Math.max(margin, window.innerWidth - width - margin);
+  const maxTop = Math.max(margin, window.innerHeight - height - margin);
+  return {
+    left: Math.round(Math.max(margin, Math.min(left, maxLeft))),
+    top: Math.round(Math.max(margin, Math.min(top, maxTop))),
+  };
+}
+
 export function CountryPanelContainer() {
   const {
     selectedCountries,
@@ -64,11 +88,186 @@ export function CountryPanelContainer() {
   const headingId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const sideRef = useRef<HTMLElement | null>(null);
 
   const [dirtyPromptVisible, setDirtyPromptVisible] = useState(false);
   const [popoverCoords, setPopoverCoords] = useState<PopoverCoordinates | null>(null);
+  const [dragPosition, setDragPosition] = useState<{ left: number; top: number } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragAnnouncement, setDragAnnouncement] = useState('');
+
+  const dragSessionRef = useRef<{
+    pointerId: number;
+    offsetX: number;
+    offsetY: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const announcementTimerRef = useRef<number | null>(null);
 
   const isVisible = panelOpen && selectedCountries.length > 0;
+  const selectionKey = selectedCountries.map((c) => c.code).join(',');
+
+  const getActiveContainerEl = useCallback((): HTMLElement | null => {
+    if (preferences.panelMode === 'modal') return dialogRef.current;
+    if (preferences.panelMode === 'side-panel') return sideRef.current;
+    return popoverRef.current;
+  }, [preferences.panelMode]);
+
+  // Reset manual drag position when switching country, closing panel, or changing panel mode
+  useEffect(() => {
+    setDragPosition(null);
+    setIsDragging(false);
+    dragSessionRef.current = null;
+  }, [isVisible, preferences.panelMode, selectionKey]);
+
+  useEffect(() => {
+    return () => {
+      if (announcementTimerRef.current !== null) {
+        window.clearTimeout(announcementTimerRef.current);
+      }
+    };
+  }, []);
+
+  const announceMove = useCallback((message: string) => {
+    setDragAnnouncement(message);
+    if (announcementTimerRef.current !== null) {
+      window.clearTimeout(announcementTimerRef.current);
+    }
+    announcementTimerRef.current = window.setTimeout(() => {
+      setDragAnnouncement('');
+      announcementTimerRef.current = null;
+    }, 1000);
+  }, []);
+
+  const movePanelTo = useCallback(
+    (left: number, top: number) => {
+      const el = getActiveContainerEl();
+      const width = el && el.offsetWidth > 0 ? el.offsetWidth : 390;
+      const height = el && el.offsetHeight > 0 ? el.offsetHeight : 420;
+      setDragPosition(clampToViewport(left, top, width, height));
+    },
+    [getActiveContainerEl],
+  );
+
+  // Re-clamp dragged panel on viewport resize
+  useEffect(() => {
+    if (!dragPosition || !isVisible) return;
+    const onResize = () => {
+      const el = getActiveContainerEl();
+      if (!el) return;
+      setDragPosition((prev) =>
+        prev
+          ? clampToViewport(
+              prev.left,
+              prev.top,
+              el.offsetWidth || 390,
+              el.offsetHeight || 420,
+            )
+          : null,
+      );
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [dragPosition, getActiveContainerEl, isVisible]);
+
+  // Document-level pointer fallback (ensures smooth dragging even if pointer capture isn't supported)
+  useEffect(() => {
+    const onWindowPointerMove = (e: PointerEvent) => {
+      const session = dragSessionRef.current;
+      if (!session || e.pointerId !== session.pointerId) return;
+      if (!session.moved && Math.hypot(e.clientX - session.startX, e.clientY - session.startY) < 3) {
+        return;
+      }
+      session.moved = true;
+      setIsDragging(true);
+      movePanelTo(e.clientX - session.offsetX, e.clientY - session.offsetY);
+    };
+
+    const endDrag = (e: PointerEvent) => {
+      const session = dragSessionRef.current;
+      if (!session || e.pointerId !== session.pointerId) return;
+      dragSessionRef.current = null;
+      setIsDragging(false);
+    };
+
+    window.addEventListener('pointermove', onWindowPointerMove);
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+    return () => {
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', endDrag);
+      window.removeEventListener('pointercancel', endDrag);
+    };
+  }, [movePanelTo]);
+
+  const handleDragPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement;
+      const control = target.closest('button, input, select, textarea, a');
+      if (control && control !== e.currentTarget) return;
+
+      const containerEl = getActiveContainerEl();
+      if (!containerEl) return;
+
+      const rect = containerEl.getBoundingClientRect();
+      dragSessionRef.current = {
+        pointerId: e.pointerId,
+        offsetX: e.clientX - rect.left,
+        offsetY: e.clientY - rect.top,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+      };
+
+      if (typeof e.currentTarget.setPointerCapture === 'function') {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic pointerId errors in non-browser test environments
+        }
+      }
+    },
+    [getActiveContainerEl],
+  );
+
+  const handleDragLostCapture = useCallback(() => {
+    dragSessionRef.current = null;
+    setIsDragging(false);
+  }, []);
+
+  const handleDragKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+      const step = 20;
+      const deltas: Record<string, [number, number, string]> = {
+        ArrowLeft: [-step, 0, 'Panel moved left'],
+        ArrowRight: [step, 0, 'Panel moved right'],
+        ArrowUp: [0, -step, 'Panel moved up'],
+        ArrowDown: [0, step, 'Panel moved down'],
+      };
+      const delta = deltas[e.key];
+      if (!delta) return;
+
+      e.preventDefault();
+      const containerEl = getActiveContainerEl();
+      if (!containerEl) return;
+      const rect = containerEl.getBoundingClientRect();
+      const baseLeft = dragPosition ? dragPosition.left : rect.left;
+      const baseTop = dragPosition ? dragPosition.top : rect.top;
+      movePanelTo(baseLeft + delta[0], baseTop + delta[1]);
+      announceMove(delta[2]);
+    },
+    [announceMove, dragPosition, getActiveContainerEl, movePanelTo],
+  );
+
+  const dragHandlers: PanelDragHandlers = {
+    isDragging,
+    onPointerDown: handleDragPointerDown,
+    onLostPointerCapture: handleDragLostCapture,
+    onKeyDown: handleDragKeyDown,
+  };
 
   const handleRequestClose = useCallback(() => {
     if (panelDirty) {
@@ -204,91 +403,147 @@ export function CountryPanelContainer() {
   }, [anchorBounds, isVisible, preferences.panelMode]);
 
   useLayoutEffect(() => {
-    recalculatePopover();
-  }, [recalculatePopover, selectedCountries]);
+    if (!dragPosition) {
+      recalculatePopover();
+    }
+  }, [dragPosition, recalculatePopover, selectedCountries]);
 
   useEffect(() => {
     if (preferences.panelMode !== 'popover' || !isVisible) return;
     const el = popoverRef.current;
-    window.addEventListener('resize', recalculatePopover);
+    const onResize = () => {
+      if (!dragPosition) recalculatePopover();
+    };
+    window.addEventListener('resize', onResize);
 
     let observer: ResizeObserver | null = null;
     if (el && typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => recalculatePopover());
+      observer = new ResizeObserver(() => {
+        if (!dragPosition) recalculatePopover();
+      });
       observer.observe(el);
     }
 
     return () => {
-      window.removeEventListener('resize', recalculatePopover);
+      window.removeEventListener('resize', onResize);
       observer?.disconnect();
     };
-  }, [isVisible, preferences.panelMode, recalculatePopover]);
+  }, [dragPosition, isVisible, preferences.panelMode, recalculatePopover]);
 
-  if (!isVisible) return null;
+  const liveRegion = (
+    <div className="visually-hidden" aria-live="polite">
+      {dragAnnouncement}
+    </div>
+  );
+
+  if (!isVisible) return liveRegion;
 
   if (preferences.panelMode === 'modal') {
     return (
-      <dialog
-        ref={dialogRef}
-        className="panel-modal"
-        aria-labelledby={headingId}
-        {...({ closedby: panelDirty ? 'none' : 'any' } as Record<string, string>)}
-      >
-        <CountryPanelContent
-          countries={selectedCountries}
-          headingId={headingId}
-          headingLevel={1}
-          dirtyPromptVisible={dirtyPromptVisible}
-          onDirtyChange={setPanelDirty}
-          onDismissDirtyPrompt={() => setDirtyPromptVisible(false)}
-          onRequestClose={handleRequestClose}
-          onForceClose={handleForceClose}
-        />
-      </dialog>
+      <>
+        {liveRegion}
+        <dialog
+          ref={dialogRef}
+          className={`panel-modal ${isDragging ? 'is-dragging' : ''} ${
+            dragPosition ? 'is-dragged' : ''
+          }`}
+          style={
+            dragPosition
+              ? { left: `${dragPosition.left}px`, top: `${dragPosition.top}px`, margin: 0 }
+              : undefined
+          }
+          aria-labelledby={headingId}
+          {...({ closedby: panelDirty ? 'none' : 'any' } as Record<string, string>)}
+        >
+          <CountryPanelContent
+            countries={selectedCountries}
+            headingId={headingId}
+            headingLevel={1}
+            dragHandlers={dragHandlers}
+            dirtyPromptVisible={dirtyPromptVisible}
+            onDirtyChange={setPanelDirty}
+            onDismissDirtyPrompt={() => setDirtyPromptVisible(false)}
+            onRequestClose={handleRequestClose}
+            onForceClose={handleForceClose}
+          />
+        </dialog>
+      </>
     );
   }
 
   if (preferences.panelMode === 'side-panel') {
     return (
-      <aside role="dialog" aria-labelledby={headingId} className="panel-shell panel-side">
+      <>
+        {liveRegion}
+        <aside
+          ref={sideRef}
+          role="dialog"
+          aria-labelledby={headingId}
+          className={`panel-shell panel-side ${isDragging ? 'is-dragging' : ''} ${
+            dragPosition ? 'is-dragged' : ''
+          }`}
+          style={
+            dragPosition
+              ? {
+                  left: `${dragPosition.left}px`,
+                  top: `${dragPosition.top}px`,
+                  right: 'auto',
+                  bottom: 'auto',
+                  insetInlineEnd: 'auto',
+                  maxHeight: 'calc(100dvh - 32px)',
+                }
+              : undefined
+          }
+        >
+          <CountryPanelContent
+            countries={selectedCountries}
+            headingId={headingId}
+            headingLevel={2}
+            dragHandlers={dragHandlers}
+            dirtyPromptVisible={dirtyPromptVisible}
+            onDirtyChange={setPanelDirty}
+            onDismissDirtyPrompt={() => setDirtyPromptVisible(false)}
+            onRequestClose={handleRequestClose}
+            onForceClose={handleForceClose}
+          />
+        </aside>
+      </>
+    );
+  }
+
+  // Default Mode: Anchored Popover (positioned clear of selected country, freely draggable)
+  const resolvedLeft = dragPosition?.left ?? popoverCoords?.left;
+  const resolvedTop = dragPosition?.top ?? popoverCoords?.top;
+
+  return (
+    <>
+      {liveRegion}
+      <div
+        ref={popoverRef}
+        role="dialog"
+        aria-labelledby={headingId}
+        data-placement={popoverCoords?.placement ?? 'right'}
+        className={`panel-shell panel-popover ${isDragging ? 'is-dragging' : ''} ${
+          dragPosition ? 'is-dragged' : ''
+        }`}
+        style={
+          resolvedLeft !== undefined && resolvedTop !== undefined
+            ? { left: `${resolvedLeft}px`, top: `${resolvedTop}px` }
+            : { left: '50%', top: '76px', transform: 'translateX(-50%)' }
+        }
+      >
         <CountryPanelContent
           countries={selectedCountries}
           headingId={headingId}
           headingLevel={2}
+          dragHandlers={dragHandlers}
           dirtyPromptVisible={dirtyPromptVisible}
           onDirtyChange={setPanelDirty}
           onDismissDirtyPrompt={() => setDirtyPromptVisible(false)}
           onRequestClose={handleRequestClose}
           onForceClose={handleForceClose}
         />
-      </aside>
-    );
-  }
-
-  // Default Mode: Anchored Popover (positioned clear of the selected country/region)
-  return (
-    <div
-      ref={popoverRef}
-      role="dialog"
-      aria-labelledby={headingId}
-      data-placement={popoverCoords?.placement ?? 'right'}
-      className="panel-shell panel-popover"
-      style={
-        popoverCoords
-          ? { left: `${popoverCoords.left}px`, top: `${popoverCoords.top}px` }
-          : { left: '50%', top: '76px', transform: 'translateX(-50%)' }
-      }
-    >
-      <CountryPanelContent
-        countries={selectedCountries}
-        headingId={headingId}
-        headingLevel={2}
-        dirtyPromptVisible={dirtyPromptVisible}
-        onDirtyChange={setPanelDirty}
-        onDismissDirtyPrompt={() => setDirtyPromptVisible(false)}
-        onRequestClose={handleRequestClose}
-        onForceClose={handleForceClose}
-      />
-    </div>
+      </div>
+    </>
   );
 }

@@ -1,4 +1,13 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { searchWorldCities } from '../data/worldCities';
 import {
   formatTripDate,
@@ -13,10 +22,18 @@ import { tokenizeTextWithLinks } from '../utils/linkify';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { DateFunnelInput, type DateFunnelErrors } from './DateFunnelInput';
 
+export interface PanelDragHandlers {
+  isDragging: boolean;
+  onPointerDown: (e: ReactPointerEvent<HTMLElement>) => void;
+  onLostPointerCapture: () => void;
+  onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => void;
+}
+
 interface CountryPanelContentProps {
   countries: ProjectedCountry[];
   headingId: string;
   headingLevel?: 1 | 2;
+  dragHandlers?: PanelDragHandlers;
   dirtyPromptVisible: boolean;
   onDirtyChange: (dirty: boolean) => void;
   onDismissDirtyPrompt: () => void;
@@ -89,6 +106,7 @@ export function CountryPanelContent({
   countries,
   headingId,
   headingLevel = 2,
+  dragHandlers,
   dirtyPromptVisible,
   onDirtyChange,
   onDismissDirtyPrompt,
@@ -212,6 +230,9 @@ export function CountryPanelContent({
               lat,
             },
           ]);
+          setFormCountryCodes((prev) =>
+            prev.includes(countryCode) ? prev : [...prev, countryCode],
+          );
           setPickingCustomStopName(null);
           setStopoverQuery('');
         },
@@ -361,6 +382,9 @@ export function CountryPanelContent({
         lat: city.lat,
       },
     ]);
+    setFormCountryCodes((prev) =>
+      prev.includes(city.countryCode) ? prev : [...prev, city.countryCode],
+    );
     setStopoverQuery('');
     setPickingCustomStopName(null);
   };
@@ -509,7 +533,49 @@ export function CountryPanelContent({
 
   return (
     <>
-      <header className="panel-header">
+      {dragHandlers && (
+        <div
+          className={`panel-drag-bar ${dragHandlers.isDragging ? 'is-dragging' : ''}`}
+          onPointerDown={dragHandlers.onPointerDown}
+          onLostPointerCapture={dragHandlers.onLostPointerCapture}
+        >
+          <button
+            type="button"
+            className={`panel-drag-handle ${dragHandlers.isDragging ? 'is-dragging' : ''}`}
+            aria-label={`Move ${headerTitle} panel. Drag or use arrow keys to move.`}
+            title="Drag to move panel (or use arrow keys)"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              dragHandlers.onPointerDown(e);
+            }}
+            onLostPointerCapture={dragHandlers.onLostPointerCapture}
+            onKeyDown={dragHandlers.onKeyDown}
+          >
+            <svg
+              width="20"
+              height="10"
+              viewBox="0 0 20 10"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <circle cx="4" cy="3" r="1.3" />
+              <circle cx="10" cy="3" r="1.3" />
+              <circle cx="16" cy="3" r="1.3" />
+              <circle cx="4" cy="7.5" r="1.3" />
+              <circle cx="10" cy="7.5" r="1.3" />
+              <circle cx="16" cy="7.5" r="1.3" />
+            </svg>
+          </button>
+        </div>
+      )}
+
+      <header
+        className={`panel-header ${dragHandlers ? 'is-draggable' : ''} ${
+          dragHandlers?.isDragging ? 'is-dragging' : ''
+        }`}
+        onPointerDown={dragHandlers?.onPointerDown}
+        onLostPointerCapture={dragHandlers?.onLostPointerCapture}
+      >
         <div className="panel-title-wrap">
           <div className="panel-eyebrow">
             {isMultiSelection ? (

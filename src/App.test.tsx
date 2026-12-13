@@ -144,7 +144,13 @@ describe('World Atlas Phase 1 E2E flows', () => {
       await user.click(within(panel).getByRole('button', { name: new RegExp(`^${city}`, 'i') }));
     }
 
-    await user.click(within(panel).getByRole('button', { name: 'Mark as visited' }));
+    // Adding Hong Kong stopover automatically adds Hong Kong to the trip's destinations
+    expect(within(panel).getByRole('button', { name: 'Save trip (2)' })).toBeInTheDocument();
+    await user.click(within(panel).getByRole('button', { name: 'Save trip (2)' }));
+
+    // Both China and Hong Kong are marked visited
+    expect(container.querySelector('path[data-country-code="CHN"]')!.getAttribute('data-visited')).toBe('true');
+    expect(container.querySelector('path[data-country-code="HKG"]')!.getAttribute('data-visited')).toBe('true');
 
     // Log Trip 2 in China: Beijing -> Xi'an
     await user.click(within(panel).getByRole('button', { name: '+ Add trip' }));
@@ -284,5 +290,44 @@ describe('World Atlas Phase 1 E2E flows', () => {
     expect(corsica.getAttribute('data-visited')).toBe('true');
     expect(sardinia.getAttribute('data-visited')).toBe('true');
     expect(sicily.getAttribute('data-visited')).toBe('true');
+  });
+
+  it('allows dragging the country panel from its top 6-dot grip handle via pointer and arrow keys', async () => {
+    const user = userEvent.setup();
+    const repo = createLocalStorageRepository(createMemoryStorage());
+
+    const { container } = render(<App repository={repo} />);
+
+    await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+
+    const popover = container.querySelector('.panel-popover') as HTMLElement;
+    expect(popover).not.toBeNull();
+
+    const handle = screen.getByRole('button', { name: /Move France panel/i });
+    expect(handle).toBeInTheDocument();
+
+    // Drag via pointer events (MouseEvent carries button/clientX/clientY cleanly in jsdom)
+    fireEvent(
+      handle,
+      new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 100, clientY: 100 }),
+    );
+    fireEvent(
+      window,
+      new MouseEvent('pointermove', { bubbles: true, clientX: 220, clientY: 180 }),
+    );
+    expect(popover.className).toContain('is-dragging');
+    expect(popover.className).toContain('is-dragged');
+    const movedLeft = parseInt(popover.style.left, 10);
+    const movedTop = parseInt(popover.style.top, 10);
+    expect(movedLeft).toBeGreaterThan(0);
+    expect(movedTop).toBeGreaterThan(0);
+
+    fireEvent(window, new MouseEvent('pointerup', { bubbles: true, clientX: 220, clientY: 180 }));
+    expect(popover.className).not.toContain('is-dragging');
+
+    // Keyboard movement via arrow keys on the focused grip handle
+    handle.focus();
+    fireEvent.keyDown(handle, { key: 'ArrowRight' });
+    expect(parseInt(popover.style.left, 10)).toBe(movedLeft + 20);
   });
 });
