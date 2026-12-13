@@ -772,6 +772,42 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     selectCountry(country.code, bounds, false);
   };
 
+  const handleCountryDoubleClick = (
+    e: ReactMouseEvent<SVGPathElement>,
+    country: ProjectedCountry,
+  ) => {
+    if (e.metaKey || e.ctrlKey || mapPickMode) return;
+    e.stopPropagation();
+    cancelLongPress();
+
+    if (isGlobe) {
+      const [lon, lat] = country.geoCentroid;
+      const targetScale = Math.max(
+        globeScaleRef.current,
+        country.area < 250 ? 480 : 340,
+      );
+      animateGlobeTo([normalizeLongitude(-lon), clampLatitude(-lat)], targetScale);
+      return;
+    }
+
+    const metrics = worldMap.getCountryMetrics(country.code);
+    if (!metrics) return;
+    const [[x0, y0], [x1, y1]] =
+      metrics.bounds[1][0] - metrics.bounds[0][0] > worldMap.width * 0.65
+        ? metrics.primaryBounds
+        : metrics.bounds;
+    const centerX = (x0 + x1) / 2;
+    const centerY = (y0 + y1) / 2;
+
+    // Keep current zoom if already zoomed in; otherwise zoom gently to at least 2.0x so
+    // even edge countries (e.g., Japan, New Zealand, Chile) can center cleanly inside bounds.
+    const nextK = Math.min(14, Math.max(transformRef.current.k, 2.0));
+    const next = zoomIdentity
+      .translate(worldMap.width / 2 - centerX * nextK, worldMap.height / 2 - centerY * nextK)
+      .scale(nextK);
+    applyTransform(next, true);
+  };
+
   const handleCountryHoverMove = (
     e: ReactPointerEvent<SVGPathElement>,
     country: ProjectedCountry,
@@ -941,6 +977,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
                   onPointerMove={(e) => handleCountryHoverMove(e, country)}
                   onPointerLeave={() => handleCountryLeave(country.code)}
                   onClick={(e) => handleCountryClick(e, country)}
+                  onDoubleClick={(e) => handleCountryDoubleClick(e, country)}
                 />
               );
             })}

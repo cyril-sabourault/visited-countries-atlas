@@ -503,4 +503,20 @@ describe('World Atlas Phase 1 E2E flows', () => {
     expect(reloadedContainer.querySelector('.map-stage')?.getAttribute('data-projection')).toBe('globe');
     expect(reloadedContainer.querySelector('.map-globe-sphere')).not.toBeNull();
   });
+
+  it('centers a country when double-clicked on the map', async () => {
+    const user = userEvent.setup();
+    const repo = createLocalStorageRepository(createMemoryStorage());
+
+    const { container } = render(<App repository={repo} />);
+    const mainGroup = container.querySelector('svg.map-svg > g')!;
+    const initialTransform = mainGroup.getAttribute('transform');
+
+    const japanPath = container.querySelector('path[data-country-code="JPN"]')!;
+    await user.dblClick(japanPath);
+
+    // Wait briefly for rAF animation to complete or advance
+    await new Promise((r) => setTimeout(r, 40));
+    expect(mainGroup.getAttribute('transform')).not.toBe(initialTransform);
+  });
 });
