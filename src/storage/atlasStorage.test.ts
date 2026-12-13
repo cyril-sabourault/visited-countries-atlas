@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { createLocalStorageRepository, DEFAULT_PREFERENCES, STORAGE_KEY } from './atlasStorage';
+import {
+  createLocalStorageRepository,
+  DEFAULT_PREFERENCES,
+  parseAtlasImport,
+  serializeAtlasExport,
+  STORAGE_KEY,
+} from './atlasStorage';
 
 function createMemoryStorage() {
   const store = new Map<string, string>();
@@ -102,5 +108,44 @@ describe('storage/atlasStorage', () => {
     });
     expect(saveRes.ok).toBe(false);
     expect(saveRes.warning).toBeTruthy();
+  });
+
+  it('exports and imports trips JSON cleanly (including stopovers, bare arrays, and invalid JSON rejection)', () => {
+    const sampleTrips = [
+      {
+        id: 'exp-1',
+        countryCodes: ['CHN', 'HKG'],
+        startDate: { year: 2025, month: 4, day: 4 },
+        endDate: { year: 2025, month: 4, day: 20 },
+        notes: 'China trip',
+        stopovers: [
+          { id: 's1', name: 'Shanghai', countryCode: 'CHN', lon: 121.47, lat: 31.23 },
+          { id: 's2', name: 'Hong Kong', countryCode: 'HKG', lon: 114.17, lat: 22.32 },
+        ],
+        createdAt: '2025-04-20T00:00:00Z',
+        updatedAt: '2025-04-20T00:00:00Z',
+      },
+    ];
+
+    const exported = serializeAtlasExport(sampleTrips);
+    const roundTripped = parseAtlasImport(exported);
+    expect(roundTripped.ok).toBe(true);
+    if (roundTripped.ok) {
+      expect(roundTripped.trips).toHaveLength(1);
+      expect(roundTripped.trips[0].countryCodes).toEqual(['CHN', 'HKG']);
+      expect(roundTripped.trips[0].stopovers).toHaveLength(2);
+    }
+
+    // Bare array with legacy single countryCode and omitted id
+    const bareResult = parseAtlasImport(JSON.stringify([{ countryCode: 'JPN', notes: 'Tokyo' }]));
+    expect(bareResult.ok).toBe(true);
+    if (bareResult.ok) {
+      expect(bareResult.trips[0].countryCodes).toEqual(['JPN']);
+      expect(bareResult.trips[0].id).toBeTruthy();
+    }
+
+    // Rejects invalid JSON & wrong root structure
+    expect(parseAtlasImport('{bad json').ok).toBe(false);
+    expect(parseAtlasImport(JSON.stringify({ hello: 'world' })).ok).toBe(false);
   });
 });

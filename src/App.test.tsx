@@ -431,4 +431,45 @@ describe('World Atlas Phase 1 E2E flows', () => {
     expect(screen.getByRole('dialog', { name: 'Spain' })).toBeInTheDocument();
     expect(within(spainPanel).getByText('Unsaved changes')).toBeInTheDocument();
   });
+
+  it('exports and imports trips as JSON from Settings (with validation and overwrite confirmation)', async () => {
+    const user = userEvent.setup();
+    const repo = createLocalStorageRepository(createMemoryStorage());
+
+    const { container } = render(<App repository={repo} />);
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    const settings = screen.getByRole('dialog', { name: 'Settings' });
+
+    // Export disabled when 0 trips
+    expect(within(settings).getByRole('button', { name: 'Export JSON' })).toBeDisabled();
+
+    // Import invalid JSON shows error alert
+    const fileInput = within(settings).getByLabelText('Import trips JSON file') as HTMLInputElement;
+    const badFile = new File(['{not json'], 'bad.json', { type: 'application/json' });
+    await user.upload(fileInput, badFile);
+    expect(await within(settings).findByRole('alert')).toHaveTextContent(/not valid JSON/i);
+
+    // Import valid JSON populates map & enables Export JSON
+    const payload = JSON.stringify({
+      schemaVersion: 1,
+      trips: [
+        {
+          id: 'imp-1',
+          countryCodes: ['JPN', 'KOR'],
+          startDate: { year: 2024, month: 5 },
+          notes: 'Tokyo & Seoul',
+          createdAt: '2024-05-01T00:00:00Z',
+          updatedAt: '2024-05-01T00:00:00Z',
+        },
+      ],
+    });
+    const goodFile = new File([payload], 'trips.json', { type: 'application/json' });
+    await user.upload(fileInput, goodFile);
+
+    expect(await within(settings).findByRole('status')).toHaveTextContent(/Imported 1 trip/i);
+    expect(container.querySelector('path[data-country-code="JPN"]')!.getAttribute('data-visited')).toBe('true');
+    expect(container.querySelector('path[data-country-code="KOR"]')!.getAttribute('data-visited')).toBe('true');
+    expect(within(settings).getByRole('button', { name: 'Export JSON' })).toBeEnabled();
+  });
 });

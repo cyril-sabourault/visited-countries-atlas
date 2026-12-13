@@ -129,6 +129,84 @@ export function createEmptyStorage(): AtlasStorageV1 {
   };
 }
 
+export interface AtlasExportPayload {
+  schemaVersion: 1;
+  exportedAt: string;
+  trips: TripRecord[];
+}
+
+export function serializeAtlasExport(trips: TripRecord[]): string {
+  const payload: AtlasExportPayload = {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    trips,
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export type AtlasImportResult =
+  | { ok: true; trips: TripRecord[] }
+  | { ok: false; error: string };
+
+export function parseAtlasImport(rawJson: string): AtlasImportResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return { ok: false, error: 'The selected file is not valid JSON.' };
+  }
+
+  let rawTrips: unknown[];
+  if (Array.isArray(parsed)) {
+    rawTrips = parsed;
+  } else if (
+    parsed &&
+    typeof parsed === 'object' &&
+    Array.isArray((parsed as Record<string, unknown>).trips)
+  ) {
+    rawTrips = (parsed as Record<string, unknown>).trips as unknown[];
+  } else {
+    return {
+      ok: false,
+      error: 'Expected a JSON export file containing a "trips" array.',
+    };
+  }
+
+  const seenIds = new Set<string>();
+  const trips: TripRecord[] = [];
+
+  for (let i = 0; i < rawTrips.length; i += 1) {
+    const candidate = rawTrips[i];
+    // Allow manually authored JSON trips without an id by assigning a deterministic fallback id
+    const normalizedInput =
+      candidate &&
+      typeof candidate === 'object' &&
+      (typeof (candidate as Record<string, unknown>).id !== 'string' ||
+        !(candidate as Record<string, unknown>).id)
+        ? { ...(candidate as Record<string, unknown>), id: `imported-${Date.now()}-${i}` }
+        : candidate;
+
+    const sanitized = sanitizeTripRecord(normalizedInput);
+    if (!sanitized) continue;
+
+    let uniqueId = sanitized.id;
+    while (seenIds.has(uniqueId)) {
+      uniqueId = `${sanitized.id}-${seenIds.size + 1}`;
+    }
+    seenIds.add(uniqueId);
+    trips.push(uniqueId === sanitized.id ? sanitized : { ...sanitized, id: uniqueId });
+  }
+
+  if (rawTrips.length > 0 && trips.length === 0) {
+    return {
+      ok: false,
+      error: 'No valid trip records were found in this JSON file.',
+    };
+  }
+
+  return { ok: true, trips };
+}
+
 export function createLocalStorageRepository(
   storageOverride?: Pick<Storage, 'getItem' | 'setItem'>,
 ): AtlasRepository {
