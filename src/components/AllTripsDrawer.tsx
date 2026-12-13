@@ -1,9 +1,77 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { compareTripsChronologically, formatTripDate } from '../domain/date';
-import type { SortDirection } from '../domain/types';
+import { compareTripsChronologically, formatTripDate, MONTH_NAMES } from '../domain/date';
+import type { SortDirection, TripRecord } from '../domain/types';
 import { getNormalizedCountries } from '../map/worldData';
 import { useAtlas } from '../state/AtlasContext';
 import { hasLinksInText } from '../utils/linkify';
+
+interface TimelineMonthBucket {
+  month: number; // 1..12
+  label: string;
+  trips: TripRecord[];
+}
+
+interface TimelineYearGroup {
+  year: number;
+  months: TimelineMonthBucket[];
+  yearOnlyTrips: TripRecord[];
+}
+
+export function buildVerticalTimelineGroups(
+  trips: TripRecord[],
+  sortDirection: SortDirection,
+): { yearGroups: TimelineYearGroup[]; undatedTrips: TripRecord[] } {
+  const sorted = [...trips].sort((a, b) => compareTripsChronologically(a, b, sortDirection));
+  const undatedTrips = sorted.filter((t) => !t.startDate);
+  const datedTrips = sorted.filter((t) => Boolean(t.startDate));
+
+  const yearMap = new Map<
+    number,
+    { monthMap: Map<number, TripRecord[]>; yearOnlyTrips: TripRecord[] }
+  >();
+
+  for (const trip of datedTrips) {
+    const start = trip.startDate!;
+    let bucket = yearMap.get(start.year);
+    if (!bucket) {
+      bucket = { monthMap: new Map(), yearOnlyTrips: [] };
+      yearMap.set(start.year, bucket);
+    }
+
+    // Group strictly by start month (handles overlapping trips cleanly); only months with trips exist
+    if (start.month !== undefined) {
+      const mList = bucket.monthMap.get(start.month);
+      if (mList) {
+        mList.push(trip);
+      } else {
+        bucket.monthMap.set(start.month, [trip]);
+      }
+    } else {
+      bucket.yearOnlyTrips.push(trip);
+    }
+  }
+
+  const orderedYears = Array.from(yearMap.keys()).sort((a, b) =>
+    sortDirection === 'desc' ? b - a : a - b,
+  );
+
+  const yearGroups: TimelineYearGroup[] = orderedYears.map((year) => {
+    const { monthMap, yearOnlyTrips } = yearMap.get(year)!;
+    const orderedMonths = Array.from(monthMap.keys()).sort((a, b) =>
+      sortDirection === 'desc' ? b - a : a - b,
+    );
+
+    const months: TimelineMonthBucket[] = orderedMonths.map((month) => ({
+      month,
+      label: MONTH_NAMES[month - 1],
+      trips: monthMap.get(month)!,
+    }));
+
+    return { year, months, yearOnlyTrips };
+  });
+
+  return { yearGroups, undatedTrips };
+}
 
 export function AllTripsDrawer() {
   const { allTripsOpen, setAllTripsOpen, trips, worldMap, selectCountriesAndFocus } = useAtlas();
@@ -18,13 +86,10 @@ export function AllTripsDrawer() {
     return map;
   }, []);
 
-  const { datedTrips, undatedTrips } = useMemo(() => {
-    const sorted = [...trips].sort((a, b) => compareTripsChronologically(a, b, sortDirection));
-    return {
-      datedTrips: sorted.filter((t) => Boolean(t.startDate)),
-      undatedTrips: sorted.filter((t) => !t.startDate),
-    };
-  }, [sortDirection, trips]);
+  const { yearGroups, undatedTrips } = useMemo(
+    () => buildVerticalTimelineGroups(trips, sortDirection),
+    [sortDirection, trips],
+  );
 
   useEffect(() => {
     if (!allTripsOpen) return;
@@ -42,7 +107,7 @@ export function AllTripsDrawer() {
   const formatDestinationsLabel = (codes: string[]) =>
     codes.map((c) => allCountryNames.get(c) ?? c).join(' · ');
 
-  const renderTripRow = (trip: (typeof trips)[number], undated: boolean) => {
+  const renderTripCard = (trip: TripRecord, undated: boolean) => {
     const label = formatDestinationsLabel(trip.countryCodes);
     const containsLink = hasLinksInText(trip.notes);
     const anyVisible = trip.countryCodes.some((c) => worldMap.byCode.has(c));
@@ -66,6 +131,11 @@ export function AllTripsDrawer() {
               {formatTripDate(trip.startDate, trip.endDate)}
             </span>
           </div>
+          {trip.stopovers && trip.stopovers.length > 0 && (
+            <span className="timeline-stops-preview">
+              {trip.stopovers.map((s) => s.name).join(' → ')}
+            </span>
+          )}
           {trip.notes && <span className="timeline-preview">{trip.notes}</span>}
           {containsLink && <span className="timeline-link-tag">Includes link</span>}
         </button>
@@ -135,19 +205,52 @@ export function AllTripsDrawer() {
               </div>
             </div>
 
-            {datedTrips.length > 0 && (
-              <ul className="trip-list">
-                {datedTrips.map((trip) => renderTripRow(trip, false))}
-              </ul>
+            {yearGroups.length > 0 && (
+              <div className="vertical-timeline" aria-label="Trip timeline by year and month">
+                {yearGroups.map((group) => (
+                  <section
+                    key={group.year}
+                    className="timeline-year-group"
+                    aria-label={`Trips in ${group.year}`}
+                  >
+                    <div className="timeline-year-row">
+                      <span className="timeline-year-dot" aria-hidden="true" />
+                      <h3 className="timeline-year-heading">{group.year}</h3>
+                    </div>
+
+                    <div className="timeline-year-content">
+                      {group.months.map((monthBucket) => (
+                        <div key={monthBucket.month} className="timeline-month-group">
+                          <div className="timeline-month-row">
+                            <span className="timeline-month-dot" aria-hidden="true" />
+                            <h4 className="timeline-month-heading">{monthBucket.label}</h4>
+                          </div>
+                          <ul className="trip-list timeline-month-trips">
+                            {monthBucket.trips.map((trip) => renderTripCard(trip, false))}
+                          </ul>
+                        </div>
+                      ))}
+
+                      {group.yearOnlyTrips.length > 0 && (
+                        <div className="timeline-month-group">
+                          <ul className="trip-list timeline-month-trips">
+                            {group.yearOnlyTrips.map((trip) => renderTripCard(trip, false))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  </section>
+                ))}
+              </div>
             )}
 
             {undatedTrips.length > 0 && (
-              <>
+              <section className="timeline-undated-section" aria-label="Undated trips">
                 <h3 className="timeline-section-label">Date not set</h3>
                 <ul className="trip-list">
-                  {undatedTrips.map((trip) => renderTripRow(trip, true))}
+                  {undatedTrips.map((trip) => renderTripCard(trip, true))}
                 </ul>
-              </>
+              </section>
             )}
           </>
         )}

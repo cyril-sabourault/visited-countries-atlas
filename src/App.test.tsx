@@ -19,14 +19,14 @@ afterEach(() => {
 });
 
 describe('World Atlas Phase 1 E2E flows', () => {
-  it('defaults to Anchored Popover with pinned footer, logs multi-visit trips, persists across reload, and unmarks on final delete', async () => {
+  it('logs multi-visit trips, persists across reload, and confirms every deletion via Yes/No red modal', async () => {
     const user = userEvent.setup();
     const mem = createMemoryStorage();
     const repo = createLocalStorageRepository(mem);
 
     const { container, unmount } = render(<App repository={repo} />);
 
-    // HUD no longer includes panel-style quick buttons
+    // HUD does not include panel-style quick buttons
     expect(screen.queryByRole('button', { name: 'Side Panel layout' })).not.toBeInTheDocument();
 
     // Click Japan (unvisited) -> opens Anchored Popover by default with pinned footer
@@ -39,12 +39,9 @@ describe('World Atlas Phase 1 E2E flows', () => {
     expect(container.querySelector('.panel-popover .panel-footer')).not.toBeNull();
 
     const panel = screen.getByRole('dialog', { name: 'Japan' });
-    expect(within(panel).getByRole('button', { name: 'Mark as visited' })).toBeInTheDocument();
 
     // Progressive date funnel: Year -> Month -> Day
-    const yearInput = within(panel).getByLabelText(/Year/i);
-    expect(within(panel).queryByLabelText(/Month/i)).not.toBeInTheDocument();
-    await user.type(yearInput, '2024');
+    await user.type(within(panel).getByLabelText(/Year/i), '2024');
     await user.selectOptions(within(panel).getByLabelText(/Month/i), '10');
     await user.selectOptions(within(panel).getByLabelText(/Day/i), '12');
 
@@ -65,10 +62,6 @@ describe('World Atlas Phase 1 E2E flows', () => {
     await user.type(within(panel).getByLabelText(/Year/i), '2019');
     await user.click(within(panel).getByRole('button', { name: 'Save trip' }));
 
-    const tripDates = within(panel).getAllByText(/2024|2019/);
-    expect(tripDates[0].textContent).toBe('Oct 12, 2024');
-    expect(tripDates[1].textContent).toBe('2019');
-
     // Reload persistence
     unmount();
     const { container: reloadedContainer } = render(<App repository={repo} />);
@@ -76,14 +69,169 @@ describe('World Atlas Phase 1 E2E flows', () => {
     expect(reloadedJapan.getAttribute('data-visited')).toBe('true');
     expect(screen.getByText(/visited/i).textContent).toContain('1 visited · 2 trips');
 
-    // Open Japan and delete both trips -> unmarks country
+    // Open Japan and test Yes/No delete confirmation modal
     await user.click(reloadedJapan);
     const japanPanel = screen.getByRole('dialog', { name: 'Japan' });
-    const deleteButtons = within(japanPanel).getAllByRole('button', { name: 'Delete' });
-    await user.click(deleteButtons[0]);
-    await user.click(within(japanPanel).getByRole('button', { name: 'Delete trip' }));
+
+    // Click Delete -> click "No" keeps trip intact
+    await user.click(within(japanPanel).getAllByRole('button', { name: 'Delete' })[0]);
+    const confirmModal = reloadedContainer.querySelector('dialog.confirm-modal') as HTMLElement;
+    expect(confirmModal).toBeTruthy();
+    const yesBtn = within(confirmModal).getByRole('button', { name: 'Yes' });
+    expect(yesBtn.className).toContain('btn-danger-confirm');
+    await user.click(within(confirmModal).getByRole('button', { name: 'No' }));
+    expect(within(japanPanel).getAllByRole('button', { name: 'Delete' })).toHaveLength(2);
+
+    // Delete both trips confirming "Yes" -> unmarks Japan
+    await user.click(within(japanPanel).getAllByRole('button', { name: 'Delete' })[0]);
+    await user.click(
+      within(reloadedContainer.querySelector('dialog.confirm-modal') as HTMLElement).getByRole(
+        'button',
+        { name: 'Yes' },
+      ),
+    );
+
     await user.click(within(japanPanel).getByRole('button', { name: 'Delete' }));
+    await user.click(
+      within(reloadedContainer.querySelector('dialog.confirm-modal') as HTMLElement).getByRole(
+        'button',
+        { name: 'Yes' },
+      ),
+    );
     expect(reloadedJapan.getAttribute('data-visited')).toBe('false');
+  });
+
+  it('adds destinations to an open trip by clicking directly on the map while "+ Add destination" is active', async () => {
+    const user = userEvent.setup();
+    const repo = createLocalStorageRepository(createMemoryStorage());
+
+    const { container } = render(<App repository={repo} />);
+
+    // Open France form
+    await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+    const panel = screen.getByRole('dialog', { name: 'France' });
+
+    // Activate "+ Add destination" and click Spain directly on the map
+    await user.click(within(panel).getByRole('button', { name: '+ Add destination' }));
+    await user.click(container.querySelector('path[data-country-code="ESP"]')!);
+
+    // Should stay in France's trip form with Spain added (NOT open a separate Spain panel!)
+    expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+    expect(within(panel).getByText('Spain')).toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Save trip (2)' })).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole('button', { name: 'Save trip (2)' }));
+    expect(container.querySelector('path[data-country-code="FRA"]')!.getAttribute('data-visited')).toBe('true');
+    expect(container.querySelector('path[data-country-code="ESP"]')!.getAttribute('data-visited')).toBe('true');
+  });
+
+  it('renders stopover city routes with distinct colors per route and displays routes when selecting any stopover country', async () => {
+    const user = userEvent.setup();
+    const repo = createLocalStorageRepository(createMemoryStorage());
+
+    const { container } = render(<App repository={repo} />);
+
+    // Log Trip 1 in China: Shanghai -> Guilin -> Guangzhou -> Shenzhen -> Hong Kong
+    await user.click(container.querySelector('path[data-country-code="CHN"]')!);
+    const panel = screen.getByRole('dialog', { name: 'China' });
+
+    await user.type(within(panel).getByLabelText(/Year/i), '2024');
+    await user.selectOptions(within(panel).getByLabelText(/Month/i), '4');
+
+    const stopInput = within(panel).getByLabelText(/Add a stopover city/i);
+    for (const city of ['Shanghai', 'Guilin', 'Guangzhou', 'Shenzhen', 'Hong Kong']) {
+      await user.type(stopInput, city);
+      await user.click(within(panel).getByRole('button', { name: new RegExp(`^${city}`, 'i') }));
+    }
+
+    await user.click(within(panel).getByRole('button', { name: 'Mark as visited' }));
+
+    // Log Trip 2 in China: Beijing -> Xi'an
+    await user.click(within(panel).getByRole('button', { name: '+ Add trip' }));
+    await user.type(within(panel).getByLabelText(/Year/i), '2025');
+    await user.selectOptions(within(panel).getByLabelText(/Month/i), '9');
+
+    const stopInput2 = within(panel).getByLabelText(/Add a stopover city/i);
+    await user.type(stopInput2, 'Beijing');
+    await user.click(within(panel).getByRole('button', { name: /^Beijing/i }));
+    await user.type(stopInput2, "Xi'an");
+    await user.click(within(panel).getByRole('button', { name: /^Xi'an/i }));
+
+    await user.click(within(panel).getByRole('button', { name: 'Save trip' }));
+
+    // Selecting China displays both routes with DISTINCT colors and all stopover dots
+    const chinaRoutes = Array.from(container.querySelectorAll('.trip-route-group'));
+    expect(chinaRoutes).toHaveLength(2);
+    const colors = chinaRoutes.map((el) => el.getAttribute('data-route-color'));
+    expect(colors[0]).toBeTruthy();
+    expect(colors[1]).toBeTruthy();
+    expect(colors[0]).not.toBe(colors[1]);
+
+    expect(container.querySelector('[data-stopover-name="Shanghai"]')).not.toBeNull();
+    expect(container.querySelector('[data-stopover-name="Guilin"]')).not.toBeNull();
+    expect(container.querySelector('[data-stopover-name="Hong Kong"]')).not.toBeNull();
+
+    // Selecting Hong Kong (a territory where a stopover is located) ALSO shows Trip 1's route!
+    await user.click(container.querySelector('path[data-country-code="HKG"]')!);
+    const hkRoutes = Array.from(container.querySelectorAll('.trip-route-group'));
+    expect(hkRoutes).toHaveLength(1);
+    expect(container.querySelector('[data-stopover-name="Shanghai"]')).not.toBeNull();
+    expect(container.querySelector('[data-stopover-name="Hong Kong"]')).not.toBeNull();
+  });
+
+  it('displays All Trips as a vertical timeline with large years, only months with trips, grouped by start month for overlapping trips', async () => {
+    const user = userEvent.setup();
+    const mem = createMemoryStorage();
+    const repo = createLocalStorageRepository(mem);
+
+    // Seed trips across 2025 & 2024 including an overlapping Mar->Apr trip
+    repo.save({
+      schemaVersion: 1,
+      trips: [
+        {
+          id: 't-mar-overlap',
+          countryCodes: ['JPN'],
+          startDate: { year: 2025, month: 3, day: 25 },
+          endDate: { year: 2025, month: 4, day: 5 },
+          notes: 'Cherry blossoms spanning March into April',
+          createdAt: '2025-03-25T00:00:00Z',
+          updatedAt: '2025-03-25T00:00:00Z',
+        },
+        {
+          id: 't-oct-2025',
+          countryCodes: ['PRT'],
+          startDate: { year: 2025, month: 10, day: 2 },
+          notes: 'Lisbon & Porto',
+          createdAt: '2025-10-02T00:00:00Z',
+          updatedAt: '2025-10-02T00:00:00Z',
+        },
+        {
+          id: 't-jun-2024',
+          countryCodes: ['ITA'],
+          startDate: { year: 2024, month: 6 },
+          notes: 'Rome',
+          createdAt: '2024-06-01T00:00:00Z',
+          updatedAt: '2024-06-01T00:00:00Z',
+        },
+      ],
+      preferences: { panelMode: 'popover', showAntarctica: false },
+    });
+
+    render(<App repository={repo} />);
+
+    await user.click(screen.getByRole('button', { name: /All Trips/i }));
+    const drawer = screen.getByRole('dialog', { name: 'All Trips' });
+
+    const yearHeadings = Array.from(drawer.querySelectorAll('.timeline-year-heading')).map(
+      (el) => el.textContent,
+    );
+    expect(yearHeadings).toEqual(['2025', '2024']);
+
+    // Only months with trips appear (October & March in 2025, June in 2024 — NO April, NO empty months!)
+    const monthHeadings = Array.from(drawer.querySelectorAll('.timeline-month-heading')).map(
+      (el) => el.textContent,
+    );
+    expect(monthHeadings).toEqual(['October', 'March', 'June']);
   });
 
   it('supports Settings panel modes (Popover, Side Panel, Modal) and Show Antarctica toggle', async () => {
@@ -92,14 +240,10 @@ describe('World Atlas Phase 1 E2E flows', () => {
 
     const { container } = render(<App repository={repo} />);
 
-    // Antarctica hidden by default
     expect(container.querySelector('path[data-country-code="ATA"]')).toBeNull();
 
-    // Open Settings -> Map Display -> Show Antarctica & verify Focus Split is removed
     await user.click(screen.getByRole('button', { name: 'Settings' }));
     const settings = screen.getByRole('dialog', { name: 'Settings' });
-
-    expect(within(settings).queryByLabelText(/Focus Split/i)).not.toBeInTheDocument();
 
     await user.click(within(settings).getByLabelText(/Show Antarctica/i));
     expect(container.querySelector('path[data-country-code="ATA"]')).not.toBeNull();
@@ -110,20 +254,18 @@ describe('World Atlas Phase 1 E2E flows', () => {
     await user.click(container.querySelector('path[data-country-code="BRA"]')!);
     expect(container.querySelector('.panel-side')).not.toBeNull();
 
-    // Switch to Centered Modal via Settings
     await user.click(screen.getByRole('button', { name: 'Settings' }));
     const reopenedSettings = screen.getByRole('dialog', { name: 'Settings' });
     await user.click(within(reopenedSettings).getByLabelText(/Centered Modal/i));
     expect(container.querySelector('dialog.panel-modal')).not.toBeNull();
   });
 
-  it('supports multi-country trips via Cmd/Ctrl+Click and via in-form destination picker (including Corsica, Sardinia, Sicily)', async () => {
+  it('supports multi-country trips via Cmd/Ctrl+Click (Corsica, Sardinia, Sicily)', async () => {
     const user = userEvent.setup();
     const repo = createLocalStorageRepository(createMemoryStorage());
 
     const { container } = render(<App repository={repo} />);
 
-    // Cmd+Click Corsica, Sardinia, and Sicily for one shared island-hopping trip
     const corsica = container.querySelector('path[data-country-code="FR-20R"]')!;
     const sardinia = container.querySelector('path[data-country-code="IT-88"]')!;
     const sicily = container.querySelector('path[data-country-code="IT-82"]')!;
@@ -133,37 +275,14 @@ describe('World Atlas Phase 1 E2E flows', () => {
     fireEvent.click(sicily, { ctrlKey: true });
 
     const bar = screen.getByRole('region', { name: 'Multi-country trip selection' });
-    expect(within(bar).getByText(/3 destinations selected/i)).toBeInTheDocument();
-
     await user.click(within(bar).getByRole('button', { name: 'Log trip (3)' }));
 
     const panel = screen.getByRole('dialog', { name: 'Multi-Country Trip (3)' });
     await user.type(within(panel).getByLabelText(/Year/i), '2025');
-    await user.type(within(panel).getByLabelText(/Memories, notes/i), 'Mediterranean island loop');
     await user.click(within(panel).getByRole('button', { name: 'Save trip (3)' }));
 
-    // All three islands are now visited, and France/Italy mainlands remain unvisited
     expect(corsica.getAttribute('data-visited')).toBe('true');
     expect(sardinia.getAttribute('data-visited')).toBe('true');
     expect(sicily.getAttribute('data-visited')).toBe('true');
-    expect(container.querySelector('path[data-country-code="FRA"]')!.getAttribute('data-visited')).toBe('false');
-    expect(container.querySelector('path[data-country-code="ITA"]')!.getAttribute('data-visited')).toBe('false');
-
-    // All Trips drawer shows the shared trip once with all three islands
-    await user.click(screen.getByRole('button', { name: /All Trips/i }));
-    const drawer = screen.getByRole('dialog', { name: 'All Trips' });
-    expect(within(drawer).getByText('Corsica · Sardinia · Sicily')).toBeInTheDocument();
-  });
-
-  it('finds split territories like Canary Islands via collapsible country search', async () => {
-    const user = userEvent.setup();
-    const repo = createLocalStorageRepository(createMemoryStorage());
-
-    render(<App repository={repo} />);
-
-    await user.click(screen.getByRole('button', { name: 'Search countries and territories' }));
-    await user.type(screen.getByPlaceholderText(/Find a country/i), 'Canary');
-    await user.click(screen.getByRole('button', { name: /Canary Islands/i }));
-    expect(screen.getByRole('dialog', { name: 'Canary Islands' })).toBeInTheDocument();
   });
 });

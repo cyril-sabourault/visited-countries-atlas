@@ -8,12 +8,14 @@ import {
   type ReactNode,
 } from 'react';
 import { compareTripsChronologically } from '../domain/date';
+import { getRouteColor } from '../domain/routePalette';
 import type {
   AtlasPreferences,
   AtlasStorageV1,
   PanelMode,
   TripInput,
   TripRecord,
+  TripStopover,
 } from '../domain/types';
 import { getProjectedWorldMap, type ProjectedCountry, type ProjectedWorldMap } from '../map/worldData';
 import { defaultAtlasRepository, type AtlasRepository } from '../storage/atlasStorage';
@@ -22,6 +24,30 @@ import type { AnchorBounds } from '../utils/popoverPosition';
 export interface FocusRequest {
   countryCodes: string[];
   seq: number;
+}
+
+export interface RenderedRoute {
+  id: string;
+  color: string;
+  stopovers: TripStopover[];
+  isDraft?: boolean;
+}
+
+export type MapPickMode =
+  | {
+      type: 'destination';
+      selectedCodes: string[];
+      onToggle: (code: string) => void;
+    }
+  | {
+      type: 'stopover';
+      pendingName: string;
+      onPickLocation: (picked: { lon: number; lat: number; countryCode: string }) => void;
+    };
+
+export interface DraftRoutePreview {
+  editingTripId: string | null;
+  stopovers: TripStopover[];
 }
 
 interface AtlasContextValue {
@@ -42,6 +68,9 @@ interface AtlasContextValue {
   settingsOpen: boolean;
   storageWarning: string | null;
   focusRequest: FocusRequest | null;
+  mapPickMode: MapPickMode | null;
+  activeRoutes: RenderedRoute[];
+  routeColorByTripId: Map<string, string>;
   selectCountry: (countryCode: string, anchor?: AnchorBounds | null, shouldFocusMap?: boolean) => void;
   selectCountriesAndFocus: (countryCodes: string[]) => void;
   toggleCountryInMultiSelect: (countryCode: string) => void;
@@ -50,6 +79,8 @@ interface AtlasContextValue {
   clearMultiSelect: () => void;
   updateAnchorBounds: (anchor: AnchorBounds | null) => void;
   setPanelDirty: (dirty: boolean) => void;
+  setMapPickMode: (mode: MapPickMode | null) => void;
+  setDraftRoutePreview: (draft: DraftRoutePreview | null) => void;
   closeCountryPanel: () => void;
   dismissPanelOnMapMove: () => void;
   addTrip: (input: TripInput) => TripRecord;
@@ -113,6 +144,8 @@ export function AtlasProvider({
   const [allTripsOpen, setAllTripsOpenState] = useState(false);
   const [settingsOpen, setSettingsOpenState] = useState(false);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
+  const [mapPickMode, setMapPickMode] = useState<MapPickMode | null>(null);
+  const [draftRoutePreview, setDraftRoutePreview] = useState<DraftRoutePreview | null>(null);
 
   const persist = useCallback(
     (nextTrips: TripRecord[], nextPreferences: AtlasPreferences) => {
@@ -172,10 +205,72 @@ export function AtlasProvider({
 
   const selectedCountry = selectedCountries[0] ?? null;
 
+  // Compute routes to render on the map whenever a country with stopover routes is selected,
+  // assigning a distinct color from ROUTE_PALETTE to each route within the active selection.
+  const { activeRoutes, routeColorByTripId } = useMemo(() => {
+    const colorMap = new Map<string, string>();
+    const routes: RenderedRoute[] = [];
+
+    if (selectedCountryCodes.length === 0 && !draftRoutePreview) {
+      return { activeRoutes: routes, routeColorByTripId: colorMap };
+    }
+
+    const selectedSet = new Set(selectedCountryCodes);
+
+    const matchingTrips = trips
+      .filter((trip) => {
+        const stops = trip.stopovers;
+        if (!stops || stops.length === 0) return false;
+        const touchesCountry = trip.countryCodes.some((c) => selectedSet.has(c));
+        const touchesStopover = stops.some((s) => selectedSet.has(s.countryCode));
+        return touchesCountry || touchesStopover;
+      })
+      .sort((a, b) => compareTripsChronologically(a, b, 'asc'));
+
+    matchingTrips.forEach((trip, idx) => {
+      const color = getRouteColor(idx);
+      colorMap.set(trip.id, color);
+
+      if (draftRoutePreview && draftRoutePreview.editingTripId === trip.id) {
+        if (draftRoutePreview.stopovers.length > 0) {
+          routes.push({
+            id: trip.id,
+            color,
+            stopovers: draftRoutePreview.stopovers,
+            isDraft: true,
+          });
+        }
+      } else {
+        routes.push({
+          id: trip.id,
+          color,
+          stopovers: trip.stopovers!,
+        });
+      }
+    });
+
+    if (
+      draftRoutePreview &&
+      draftRoutePreview.editingTripId === null &&
+      draftRoutePreview.stopovers.length > 0
+    ) {
+      routes.push({
+        id: 'draft-route',
+        color: getRouteColor(matchingTrips.length),
+        stopovers: draftRoutePreview.stopovers,
+        isDraft: true,
+      });
+    }
+
+    return { activeRoutes: routes, routeColorByTripId: colorMap };
+  }, [draftRoutePreview, selectedCountryCodes, trips]);
+
   const selectCountry = useCallback(
     (countryCode: string, anchor?: AnchorBounds | null, shouldFocusMap = false) => {
       setSelectedCountryCodes([countryCode]);
       setMultiSelectActive(false);
+      setMapPickMode(null);
+      setDraftRoutePreview(null);
       setPanelOpen(true);
       if (anchor !== undefined) {
         setAnchorBounds(anchor);
@@ -197,6 +292,8 @@ export function AtlasProvider({
 
       setSelectedCountryCodes([visibleCodes[0]]);
       setMultiSelectActive(false);
+      setMapPickMode(null);
+      setDraftRoutePreview(null);
       setPanelOpen(true);
       setFocusRequest((prev) => ({
         countryCodes: visibleCodes,
@@ -209,6 +306,8 @@ export function AtlasProvider({
   const startMultiSelect = useCallback((countryCode: string) => {
     setPanelOpen(false);
     setPanelDirty(false);
+    setMapPickMode(null);
+    setDraftRoutePreview(null);
     setMultiSelectActive(true);
     setSelectedCountryCodes((prev) =>
       prev.includes(countryCode) ? prev : [...prev, countryCode],
@@ -239,6 +338,8 @@ export function AtlasProvider({
     setMultiSelectActive(false);
     setPanelOpen(false);
     setPanelDirty(false);
+    setMapPickMode(null);
+    setDraftRoutePreview(null);
     setAnchorBounds(null);
   }, []);
 
@@ -250,31 +351,36 @@ export function AtlasProvider({
     setPanelOpen(false);
     setPanelDirty(false);
     setMultiSelectActive(false);
+    setMapPickMode(null);
+    setDraftRoutePreview(null);
     setSelectedCountryCodes([]);
     setAnchorBounds(null);
   }, []);
 
   const dismissPanelOnMapMove = useCallback(() => {
-    if (!panelOpen || panelDirty) return;
+    if (!panelOpen || panelDirty || mapPickMode !== null) return;
     if (preferences.panelMode === 'popover' || preferences.panelMode === 'side-panel') {
       setPanelOpen(false);
       if (!multiSelectActive) {
         setSelectedCountryCodes([]);
       }
+      setDraftRoutePreview(null);
       setAnchorBounds(null);
     }
-  }, [multiSelectActive, panelDirty, panelOpen, preferences.panelMode]);
+  }, [mapPickMode, multiSelectActive, panelDirty, panelOpen, preferences.panelMode]);
 
   const addTrip = useCallback(
     (input: TripInput): TripRecord => {
       const now = new Date().toISOString();
       const codes = dedupeCodes(input.countryCodes);
+      const stopovers = input.stopovers && input.stopovers.length > 0 ? input.stopovers : undefined;
       const newTrip: TripRecord = {
         id: generateTripId(),
         countryCodes: codes,
         startDate: input.startDate,
         endDate: input.endDate,
         notes: input.notes.trim(),
+        ...(stopovers ? { stopovers } : {}),
         createdAt: now,
         updatedAt: now,
       };
@@ -284,6 +390,8 @@ export function AtlasProvider({
         return next;
       });
       setMultiSelectActive(false);
+      setMapPickMode(null);
+      setDraftRoutePreview(null);
       if (codes.length > 0) {
         setSelectedCountryCodes([codes[0]]);
       }
@@ -296,6 +404,7 @@ export function AtlasProvider({
     (tripId: string, patch: TripInput) => {
       const now = new Date().toISOString();
       const codes = dedupeCodes(patch.countryCodes);
+      const stopovers = patch.stopovers && patch.stopovers.length > 0 ? patch.stopovers : undefined;
       setTrips((prev) => {
         const next = prev.map((trip) =>
           trip.id === tripId
@@ -305,6 +414,7 @@ export function AtlasProvider({
                 startDate: patch.startDate,
                 endDate: patch.endDate,
                 notes: patch.notes.trim(),
+                stopovers,
                 updatedAt: now,
               }
             : trip,
@@ -312,6 +422,8 @@ export function AtlasProvider({
         persist(next, preferences);
         return next;
       });
+      setMapPickMode(null);
+      setDraftRoutePreview(null);
     },
     [persist, preferences],
   );
@@ -353,6 +465,8 @@ export function AtlasProvider({
           if (next.length === 0) {
             setPanelOpen(false);
             setMultiSelectActive(false);
+            setMapPickMode(null);
+            setDraftRoutePreview(null);
             setAnchorBounds(null);
           }
           return next;
@@ -395,6 +509,9 @@ export function AtlasProvider({
       settingsOpen,
       storageWarning,
       focusRequest,
+      mapPickMode,
+      activeRoutes,
+      routeColorByTripId,
       selectCountry,
       selectCountriesAndFocus,
       toggleCountryInMultiSelect,
@@ -403,6 +520,8 @@ export function AtlasProvider({
       clearMultiSelect,
       updateAnchorBounds,
       setPanelDirty,
+      setMapPickMode,
+      setDraftRoutePreview,
       closeCountryPanel,
       dismissPanelOnMapMove,
       addTrip,
@@ -432,6 +551,9 @@ export function AtlasProvider({
       settingsOpen,
       storageWarning,
       focusRequest,
+      mapPickMode,
+      activeRoutes,
+      routeColorByTripId,
       selectCountry,
       selectCountriesAndFocus,
       toggleCountryInMultiSelect,

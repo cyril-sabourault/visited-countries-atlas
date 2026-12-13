@@ -12,14 +12,23 @@ export interface PartialDateDraft {
   day: string;
 }
 
+export interface TripStopover {
+  id: string;
+  name: string;
+  countryCode: string; // Canonical ISO code where this stopover sits
+  lon: number;         // Longitude (-180..180)
+  lat: number;         // Latitude (-90..90)
+}
+
 export interface TripRecord {
   id: string;
-  countryCodes: string[];  // One or more canonical ISO 3166-1 / ISO 3166-2 codes
-  startDate?: PartialDate; // Optional — undated visits allowed
-  endDate?: PartialDate;   // Optional range end (>= startDate)
+  countryCodes: string[];     // One or more canonical ISO 3166-1 / ISO 3166-2 codes
+  startDate?: PartialDate;    // Optional — undated visits allowed
+  endDate?: PartialDate;      // Optional range end (>= startDate)
   notes: string;
-  createdAt: string;       // ISO-8601 timestamp
-  updatedAt: string;       // ISO-8601 timestamp
+  stopovers?: TripStopover[]; // Optional ordered stopover cities for route display
+  createdAt: string;          // ISO-8601 timestamp
+  updatedAt: string;          // ISO-8601 timestamp
 }
 
 export interface TripInput {
@@ -27,6 +36,7 @@ export interface TripInput {
   startDate?: PartialDate;
   endDate?: PartialDate;
   notes: string;
+  stopovers?: TripStopover[];
 }
 
 export interface AtlasPreferences {

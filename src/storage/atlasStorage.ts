@@ -1,5 +1,12 @@
 import { isValidPartialDate, validateDateRange } from '../domain/date';
-import type { AtlasPreferences, AtlasStorageV1, PanelMode, PartialDate, TripRecord } from '../domain/types';
+import type {
+  AtlasPreferences,
+  AtlasStorageV1,
+  PanelMode,
+  PartialDate,
+  TripRecord,
+  TripStopover,
+} from '../domain/types';
 
 export const STORAGE_KEY = 'world-atlas:v1';
 
@@ -57,6 +64,36 @@ function sanitizeCountryCodes(obj: Record<string, unknown>): string[] {
   return codes;
 }
 
+function sanitizeStopovers(raw: unknown): TripStopover[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const result: TripStopover[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    if (
+      typeof obj.id === 'string' &&
+      obj.id.trim() &&
+      typeof obj.name === 'string' &&
+      obj.name.trim() &&
+      typeof obj.countryCode === 'string' &&
+      obj.countryCode.trim() &&
+      typeof obj.lon === 'number' &&
+      Number.isFinite(obj.lon) &&
+      typeof obj.lat === 'number' &&
+      Number.isFinite(obj.lat)
+    ) {
+      result.push({
+        id: obj.id,
+        name: obj.name.trim(),
+        countryCode: obj.countryCode.trim(),
+        lon: obj.lon,
+        lat: obj.lat,
+      });
+    }
+  }
+  return result.length > 0 ? result : undefined;
+}
+
 function sanitizeTripRecord(raw: unknown): TripRecord | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
@@ -69,6 +106,7 @@ function sanitizeTripRecord(raw: unknown): TripRecord | null {
   const rawEndDate = sanitizePartialDate(obj.endDate);
   const endDate =
     rawEndDate && !validateDateRange(startDate, rawEndDate) ? rawEndDate : undefined;
+  const stopovers = sanitizeStopovers(obj.stopovers);
 
   const now = new Date().toISOString();
   return {
@@ -77,6 +115,7 @@ function sanitizeTripRecord(raw: unknown): TripRecord | null {
     startDate,
     endDate,
     notes: typeof obj.notes === 'string' ? obj.notes : '',
+    ...(stopovers ? { stopovers } : {}),
     createdAt: typeof obj.createdAt === 'string' ? obj.createdAt : now,
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : now,
   };

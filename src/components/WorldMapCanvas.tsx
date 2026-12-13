@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -39,6 +40,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     panelOpen,
     multiSelectActive,
     focusRequest,
+    mapPickMode,
+    activeRoutes,
     selectCountry,
     toggleCountryInMultiSelect,
     startMultiSelect,
@@ -55,7 +58,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const longPressTriggeredRef = useRef(false);
   const animationFrameRef = useRef<number | null>(null);
 
-  // Keep latest callback ref so d3-zoom listener never stales without re-binding zoom
   const dismissOnMoveRef = useRef(dismissPanelOnMapMove);
   dismissOnMoveRef.current = dismissPanelOnMapMove;
 
@@ -64,7 +66,22 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const [hoveredCode, setHoveredCode] = useState<string | null>(null);
   const [hoverPill, setHoverPill] = useState<HoverPillState | null>(null);
 
-  const selectedCodeSet = new Set(selectedCountryCodes);
+  // Highlight both selected countries AND any destinations currently picked inside an open form
+  const effectiveSelectedCodes = useMemo(() => {
+    const set = new Set(selectedCountryCodes);
+    if (mapPickMode?.type === 'destination') {
+      for (const code of mapPickMode.selectedCodes) set.add(code);
+    }
+    return set;
+  }, [mapPickMode, selectedCountryCodes]);
+
+  const effectiveSelectedCountries = useMemo(
+    () =>
+      Array.from(effectiveSelectedCodes)
+        .map((code) => worldMap.byCode.get(code))
+        .filter((c): c is ProjectedCountry => Boolean(c)),
+    [effectiveSelectedCodes, worldMap],
+  );
 
   const cancelLongPress = useCallback(() => {
     if (longPressTimerRef.current !== null) {
@@ -112,6 +129,28 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     [worldMap.height, worldMap.width],
   );
 
+  const projectScreenPointToMap = useCallback(
+    (clientX: number, clientY: number): [number, number] | null => {
+      const svg = svgRef.current;
+      if (!svg) return null;
+      const rect = svg.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+
+      const scaleX = rect.width / worldMap.width;
+      const scaleY = rect.height / worldMap.height;
+      const fitScale = Math.min(scaleX, scaleY);
+      const offsetX = (rect.width - worldMap.width * fitScale) / 2;
+      const offsetY = (rect.height - worldMap.height * fitScale) / 2;
+
+      const svgX = (clientX - rect.left - offsetX) / fitScale;
+      const svgY = (clientY - rect.top - offsetY) / fitScale;
+
+      const t = transformRef.current;
+      return [(svgX - t.x) / t.k, (svgY - t.y) / t.k];
+    },
+    [worldMap.height, worldMap.width],
+  );
+
   const computeScreenBoundsForCountries = useCallback(
     (countries: ProjectedCountry[]): AnchorBounds | null => {
       if (countries.length === 0) return null;
@@ -146,7 +185,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     [projectMapPointToScreen, worldMap.width],
   );
 
-  // Sync popover anchor bounding box whenever selection, zoom transform, or viewport changes
   useEffect(() => {
     if (!panelOpen || selectedCountries.length === 0) return;
 
@@ -160,7 +198,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     return () => window.removeEventListener('resize', sync);
   }, [computeScreenBoundsForCountries, panelOpen, selectedCountries, transform, updateAnchorBounds]);
 
-  // Attach d3-zoom for smooth wheel/pinch zoom & pan
   useEffect(() => {
     const svgEl = svgRef.current;
     if (!svgEl) return;
@@ -170,7 +207,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       .filter((event: Event & { button?: number; ctrlKey?: boolean; metaKey?: boolean; view?: Window | null }) => {
         if (event.type === 'wheel') return true;
         if (!event.view) return false;
-        // Let Cmd/Ctrl+Click pass through directly to multi-select without starting a drag
         if (event.metaKey || event.ctrlKey) return false;
         return !event.button;
       })
@@ -244,7 +280,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       const step = (now: number) => {
         const elapsed = now - startTime;
         const rawT = Math.min(1, elapsed / duration);
-        // Ease-out cubic
         const ease = 1 - Math.pow(1 - rawT, 3);
         const cur = zoomIdentity
           .translate(start.x + (next.x - start.x) * ease, start.y + (next.y - start.y) * ease)
@@ -300,7 +335,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     [applyTransform, worldMap.height, worldMap.width],
   );
 
-  // Smoothly focus/zoom onto selected country(ies) for Search or All Trips
   useEffect(() => {
     if (!focusRequest || focusRequest.countryCodes.length === 0) return;
 
@@ -350,8 +384,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     longPressTriggeredRef.current = false;
     cancelLongPress();
 
-    // Long-press (~450ms) enables visual multi-select without needing a keyboard
-    if (e.button === 0 && !e.metaKey && !e.ctrlKey) {
+    if (e.button === 0 && !e.metaKey && !e.ctrlKey && !mapPickMode) {
       longPressTimerRef.current = window.setTimeout(() => {
         longPressTriggeredRef.current = true;
         longPressTimerRef.current = null;
@@ -384,13 +417,31 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
 
     e.stopPropagation();
 
-    // Cmd (macOS) / Ctrl (Windows/Linux) + click toggles multi-country trip selection
+    // Form "+ Add destination" map-pick mode: clicking adds/toggles country in the current trip
+    if (mapPickMode?.type === 'destination') {
+      mapPickMode.onToggle(country.code);
+      return;
+    }
+
+    // Form custom stopover map-pick mode: clicking drops the stopover dot at exact lon/lat
+    if (mapPickMode?.type === 'stopover') {
+      const mapPt = projectScreenPointToMap(e.clientX, e.clientY);
+      const lonLat = mapPt ? worldMap.invertPoint(mapPt[0], mapPt[1]) : null;
+      if (lonLat) {
+        mapPickMode.onPickLocation({
+          lon: lonLat[0],
+          lat: lonLat[1],
+          countryCode: country.code,
+        });
+      }
+      return;
+    }
+
     if (e.metaKey || e.ctrlKey) {
       toggleCountryInMultiSelect(country.code);
       return;
     }
 
-    // If visual multi-select mode is active (from long-press or Cmd/Ctrl), plain click toggles too
     if (multiSelectActive && !panelOpen) {
       toggleCountryInMultiSelect(country.code);
       return;
@@ -420,7 +471,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     setHoveredCode(country.code);
     const pillOffsetX = 14;
     const pillOffsetY = -36;
-    const clampedX = Math.min(window.innerWidth - 190, Math.max(12, e.clientX + pillOffsetX));
+    const clampedX = Math.min(window.innerWidth - 210, Math.max(12, e.clientX + pillOffsetX));
     const clampedY = Math.max(12, e.clientY + pillOffsetY);
     setHoverPill({ country, x: clampedX, y: clampedY });
   };
@@ -440,11 +491,41 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     return `translate(${cx} ${cy + liftY}) scale(${scaleBoost}) translate(${-cx} ${-cy})`;
   };
 
+  // Pre-project active stopover routes into Equal Earth map coordinates
+  const projectedRoutes = useMemo(() => {
+    return activeRoutes.map((route) => {
+      const points = route.stopovers
+        .map((stop) => {
+          const pt = worldMap.projectPoint(stop.lon, stop.lat);
+          return pt ? { stop, x: pt[0], y: pt[1] } : null;
+        })
+        .filter((p): p is { stop: (typeof route.stopovers)[number]; x: number; y: number } =>
+          Boolean(p),
+        );
+
+      const pathD =
+        points.length >= 2
+          ? points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(' ')
+          : '';
+
+      return { ...route, points, pathD };
+    });
+  }, [activeRoutes, worldMap]);
+
+  const invK = 1 / transform.k;
+  const dotRadius = 4.2 * invK;
+  const dotStroke = 1.6 * invK;
+  const labelFontSize = 10.5 * invK;
+  const labelOffsetX = 7 * invK;
+  const labelOffsetY = 3.5 * invK;
+
   return (
     <div className="map-stage">
       <svg
         ref={svgRef}
-        className={`map-svg ${isPanning ? 'is-panning' : ''}`}
+        className={`map-svg ${isPanning ? 'is-panning' : ''} ${
+          mapPickMode ? 'is-picking' : ''
+        }`}
         viewBox={`0 0 ${worldMap.width} ${worldMap.height}`}
         preserveAspectRatio="xMidYMid meet"
         role="img"
@@ -480,7 +561,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           <g className="map-countries">
             {worldMap.countries.map((country) => {
               const isVisited = visitedCodes.has(country.code);
-              const isSelected = selectedCodeSet.has(country.code);
+              const isSelected = effectiveSelectedCodes.has(country.code);
               const className = [
                 'country-path',
                 isVisited ? 'is-visited' : '',
@@ -511,7 +592,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
 
           {/* Elevated top layer so selected & hovered countries lift cleanly above neighbors */}
           <g className="map-elevated-layer" aria-hidden="true">
-            {selectedCountries
+            {effectiveSelectedCountries
               .filter((c) => c.code !== hoveredCountry?.code)
               .map((c) => (
                 <path
@@ -537,8 +618,77 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
               </g>
             )}
           </g>
+
+          {/* Stopover routes layer — rendered crisply above selected/elevated countries */}
+          {projectedRoutes.length > 0 && (
+            <g className="map-routes-layer" aria-label="Trip stopover routes">
+              {projectedRoutes.map((route) => (
+                <g
+                  key={route.id}
+                  className="trip-route-group"
+                  data-route-id={route.id}
+                  data-route-color={route.color}
+                >
+                  {route.pathD && (
+                    <>
+                      <path
+                        d={route.pathD}
+                        className="trip-route-casing"
+                        fill="none"
+                        stroke="#FCFBF7"
+                        strokeWidth={4.5}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <path
+                        d={route.pathD}
+                        className="trip-route-line"
+                        fill="none"
+                        stroke={route.color}
+                        strokeWidth={2.4}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeDasharray={route.isDraft ? '5 4' : undefined}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    </>
+                  )}
+
+                  {route.points.map(({ stop, x, y }) => (
+                    <g key={stop.id} className="trip-route-stop" data-stopover-name={stop.name}>
+                      <circle
+                        cx={x}
+                        cy={y}
+                        r={dotRadius}
+                        fill={route.color}
+                        stroke="#FCFBF7"
+                        strokeWidth={dotStroke}
+                      />
+                      <text
+                        x={x + labelOffsetX}
+                        y={y + labelOffsetY}
+                        fontSize={labelFontSize}
+                        className="trip-route-label"
+                      >
+                        {stop.name}
+                      </text>
+                    </g>
+                  ))}
+                </g>
+              ))}
+            </g>
+          )}
         </g>
       </svg>
+
+      {mapPickMode && (
+        <div className="map-pick-banner" role="status" aria-live="polite">
+          {mapPickMode.type === 'destination'
+            ? 'Click any country on the map to add or remove it from this trip'
+            : `Click on the map to place "${mapPickMode.pendingName}"`}
+        </div>
+      )}
 
       {hoverPill && !isPanning && (
         <div
@@ -548,11 +698,17 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         >
           {visitedCodes.has(hoverPill.country.code) && <span className="map-hover-pill-dot" />}
           <span>{hoverPill.country.name}</span>
-          {visitedCodes.has(hoverPill.country.code) && (
+          {mapPickMode?.type === 'destination' ? (
             <span className="map-hover-pill-meta">
-              · {tripsByCountry.get(hoverPill.country.code)?.length ?? 1}{' '}
-              {(tripsByCountry.get(hoverPill.country.code)?.length ?? 1) === 1 ? 'trip' : 'trips'}
+              · {mapPickMode.selectedCodes.includes(hoverPill.country.code) ? 'In trip' : 'Click to add'}
             </span>
+          ) : (
+            visitedCodes.has(hoverPill.country.code) && (
+              <span className="map-hover-pill-meta">
+                · {tripsByCountry.get(hoverPill.country.code)?.length ?? 1}{' '}
+                {(tripsByCountry.get(hoverPill.country.code)?.length ?? 1) === 1 ? 'trip' : 'trips'}
+              </span>
+            )
           )}
         </div>
       )}

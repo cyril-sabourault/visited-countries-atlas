@@ -41,6 +41,8 @@ export interface ProjectedWorldMap {
   countries: ProjectedCountry[];
   byCode: Map<string, ProjectedCountry>;
   spherePathD: string;
+  projectPoint: (lon: number, lat: number) => [number, number] | null;
+  invertPoint: (x: number, y: number) => [number, number] | null;
 }
 
 interface PolyBBox {
@@ -350,6 +352,16 @@ export function getProjectedWorldMap(showAntarctica: boolean): ProjectedWorldMap
     countries,
     byCode,
     spherePathD,
+    projectPoint: (lon: number, lat: number) => {
+      const pt = projection([lon, lat]);
+      if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return null;
+      return [pt[0], pt[1]];
+    },
+    invertPoint: (x: number, y: number) => {
+      const inv = projection.invert?.([x, y]);
+      if (!inv || !Number.isFinite(inv[0]) || !Number.isFinite(inv[1])) return null;
+      return [inv[0], inv[1]];
+    },
   };
 
   projectedMapCache.set(showAntarctica, result);
