@@ -12,6 +12,7 @@ import { getRouteColor } from '../domain/routePalette';
 import type {
   AtlasPreferences,
   AtlasStorageV1,
+  MapProjectionMode,
   PanelMode,
   TripInput,
   TripRecord,
@@ -91,6 +92,7 @@ interface AtlasContextValue {
   replaceAllTrips: (nextTrips: TripRecord[]) => void;
   setPanelMode: (mode: PanelMode) => void;
   setShowAntarctica: (show: boolean) => void;
+  setMapProjection: (mode: MapProjectionMode) => void;
   setAllTripsOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   dismissStorageWarning: () => void;
@@ -500,6 +502,18 @@ export function AtlasProvider({
     [persist, trips],
   );
 
+  const setMapProjection = useCallback(
+    (mode: MapProjectionMode) => {
+      setPreferences((prev) => {
+        if (prev.mapProjection === mode) return prev;
+        const next = { ...prev, mapProjection: mode };
+        persist(trips, next);
+        return next;
+      });
+    },
+    [persist, trips],
+  );
+
   const setAllTripsOpen = useCallback((open: boolean) => {
     setAllTripsOpenState(open);
     if (open) setSettingsOpenState(false);
@@ -556,6 +570,7 @@ export function AtlasProvider({
       replaceAllTrips,
       setPanelMode,
       setShowAntarctica,
+      setMapProjection,
       setAllTripsOpen,
       setSettingsOpen,
       dismissStorageWarning,
@@ -598,6 +613,7 @@ export function AtlasProvider({
       replaceAllTrips,
       setPanelMode,
       setShowAntarctica,
+      setMapProjection,
       setAllTripsOpen,
       setSettingsOpen,
       dismissStorageWarning,

@@ -220,7 +220,7 @@ describe('World Atlas Phase 1 E2E flows', () => {
           updatedAt: '2024-06-01T00:00:00Z',
         },
       ],
-      preferences: { panelMode: 'popover', showAntarctica: false },
+      preferences: { panelMode: 'popover', showAntarctica: false, mapProjection: 'flat' },
     });
 
     render(<App repository={repo} />);
@@ -471,5 +471,36 @@ describe('World Atlas Phase 1 E2E flows', () => {
     expect(container.querySelector('path[data-country-code="JPN"]')!.getAttribute('data-visited')).toBe('true');
     expect(container.querySelector('path[data-country-code="KOR"]')!.getAttribute('data-visited')).toBe('true');
     expect(within(settings).getByRole('button', { name: 'Export JSON' })).toBeEnabled();
+  });
+
+  it('toggles between Flat 2D Map and 3D Globe in Settings and persists across reload', async () => {
+    const user = userEvent.setup();
+    const mem = createMemoryStorage();
+    const repo = createLocalStorageRepository(mem);
+
+    const { container, unmount } = render(<App repository={repo} />);
+
+    // Defaults to flat 2D map
+    expect(container.querySelector('.map-stage')?.getAttribute('data-projection')).toBe('flat');
+    expect(container.querySelector('.map-globe-sphere')).toBeNull();
+
+    // Switch to 3D Globe in Settings
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    const settings = screen.getByRole('dialog', { name: 'Settings' });
+    await user.click(within(settings).getByLabelText(/3D Globe/i));
+
+    expect(container.querySelector('.map-stage')?.getAttribute('data-projection')).toBe('globe');
+    expect(container.querySelector('.map-globe-sphere')).not.toBeNull();
+    expect(container.querySelector('.map-graticule')).not.toBeNull();
+
+    // Countries on the front hemisphere (e.g., France) remain clickable on the 3D globe
+    await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+    expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+
+    // Persists 3D Globe preference across reload
+    unmount();
+    const { container: reloadedContainer } = render(<App repository={repo} />);
+    expect(reloadedContainer.querySelector('.map-stage')?.getAttribute('data-projection')).toBe('globe');
+    expect(reloadedContainer.querySelector('.map-globe-sphere')).not.toBeNull();
   });
 });

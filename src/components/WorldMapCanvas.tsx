@@ -11,7 +11,11 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { ProjectedCountry } from '../map/worldData';
+import {
+  BASE_GLOBE_SCALE,
+  projectGlobeWorldMap,
+  type ProjectedCountry,
+} from '../map/worldData';
 import { useAtlas } from '../state/AtlasContext';
 import type { AnchorBounds } from '../utils/popoverPosition';
 
@@ -29,10 +33,22 @@ interface HoverPillState {
 
 const LONG_PRESS_MS = 450;
 const DEFAULT_TRANSFORM = zoomIdentity.translate(-238, -76).scale(1.3);
+const DEFAULT_GLOBE_ROTATION: [number, number] = [-12, -24];
+const MIN_GLOBE_SCALE = 220;
+const MAX_GLOBE_SCALE = 2100;
+
+function clampLatitude(lat: number): number {
+  return Math.max(-75, Math.min(75, lat));
+}
+
+function normalizeLongitude(lon: number): number {
+  return ((((lon + 180) % 360) + 360) % 360) - 180;
+}
 
 export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas(_props, ref) {
   const {
     worldMap,
+    preferences,
     visitedCodes,
     tripsByCountry,
     selectedCountryCodes,
@@ -50,6 +66,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     dismissPanelOnMapMove,
   } = useAtlas();
 
+  const isGlobe = preferences.mapProjection === 'globe';
+
   const svgRef = useRef<SVGSVGElement | null>(null);
   const zoomBehaviorRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const transformRef = useRef<ZoomTransform>(DEFAULT_TRANSFORM);
@@ -64,12 +82,54 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const dismissOnMoveRef = useRef(dismissPanelOnMapMove);
   dismissOnMoveRef.current = dismissPanelOnMapMove;
 
+  // Flat 2D pan/zoom state
   const [transform, setTransform] = useState<ZoomTransform>(DEFAULT_TRANSFORM);
   const [isPanning, setIsPanning] = useState(false);
+
+  // 3D Globe rotation & scale state
+  const [globeRotation, setGlobeRotation] = useState<[number, number]>(DEFAULT_GLOBE_ROTATION);
+  const [globeScale, setGlobeScale] = useState<number>(BASE_GLOBE_SCALE);
+  const [isSpinning, setIsSpinning] = useState(false);
+  const [isAnimatingGlobe, setIsAnimatingGlobe] = useState(false);
+  const globeRotationRef = useRef<[number, number]>(DEFAULT_GLOBE_ROTATION);
+  const globeScaleRef = useRef<number>(BASE_GLOBE_SCALE);
+  globeRotationRef.current = globeRotation;
+  globeScaleRef.current = globeScale;
+
+  const globeDragSessionRef = useRef<{
+    pointerId: number;
+    lastX: number;
+    lastY: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const globePendingFrameRef = useRef<number | null>(null);
+  const globeZoomPendingFrameRef = useRef<number | null>(null);
+
   const [hoveredCode, setHoveredCode] = useState<string | null>(null);
   const [hoverPill, setHoverPill] = useState<HoverPillState | null>(null);
 
-  // Highlight both selected countries AND any destinations currently picked inside an open form
+  // Active projected map: Flat Equal Earth (cached) OR Orthographic 3D Globe at fixed BASE_GLOBE_SCALE.
+  // Scaling an orthographic projection is mathematically identical to scaling the SVG <g> around the center,
+  // so zooming the 3D globe runs purely on the GPU with ZERO d3-geo re-projection per frame!
+  const activeMap = useMemo(() => {
+    if (!isGlobe) return worldMap;
+    return projectGlobeWorldMap(
+      preferences.showAntarctica,
+      globeRotation,
+      BASE_GLOBE_SCALE,
+      isSpinning || isAnimatingGlobe,
+    );
+  }, [
+    globeRotation,
+    isAnimatingGlobe,
+    isGlobe,
+    isSpinning,
+    preferences.showAntarctica,
+    worldMap,
+  ]);
+
   const effectiveSelectedCodes = useMemo(() => {
     const set = new Set(selectedCountryCodes);
     if (mapPickMode?.type === 'destination') {
@@ -81,9 +141,9 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const effectiveSelectedCountries = useMemo(
     () =>
       Array.from(effectiveSelectedCodes)
-        .map((code) => worldMap.byCode.get(code))
+        .map((code) => activeMap.byCode.get(code))
         .filter((c): c is ProjectedCountry => Boolean(c)),
-    [effectiveSelectedCodes, worldMap],
+    [activeMap, effectiveSelectedCodes],
   );
 
   const cancelLongPress = useCallback(() => {
@@ -98,14 +158,30 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       window.cancelAnimationFrame(animationFrameRef.current);
       animationFrameRef.current = null;
     }
+    setIsAnimatingGlobe(false);
   }, []);
 
   useEffect(() => {
     return () => {
       cancelLongPress();
       cancelTransformAnimation();
+      if (globePendingFrameRef.current !== null) {
+        window.cancelAnimationFrame(globePendingFrameRef.current);
+      }
+      if (globeZoomPendingFrameRef.current !== null) {
+        window.cancelAnimationFrame(globeZoomPendingFrameRef.current);
+      }
     };
   }, [cancelLongPress, cancelTransformAnimation]);
+
+  // Clear hover pill cleanly when switching projections
+  useEffect(() => {
+    setHoveredCode(null);
+    setHoverPill(null);
+    setIsPanning(false);
+    setIsSpinning(false);
+    globeDragSessionRef.current = null;
+  }, [isGlobe]);
 
   const projectMapPointToScreen = useCallback(
     (mapX: number, mapY: number): { x: number; y: number } | null => {
@@ -114,13 +190,21 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       const rect = svg.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return null;
 
-      const scaleX = rect.width / worldMap.width;
-      const scaleY = rect.height / worldMap.height;
+      const scaleX = rect.width / activeMap.width;
+      const scaleY = rect.height / activeMap.height;
       const fitScale = Math.min(scaleX, scaleY);
-      const offsetX = (rect.width - worldMap.width * fitScale) / 2;
-      const offsetY = (rect.height - worldMap.height * fitScale) / 2;
+      const offsetX = (rect.width - activeMap.width * fitScale) / 2;
+      const offsetY = (rect.height - activeMap.height * fitScale) / 2;
 
-      const t = transformRef.current;
+      const getCurrentTransform = () => {
+        if (!isGlobe) return transformRef.current;
+        const k = globeScaleRef.current / BASE_GLOBE_SCALE;
+        return zoomIdentity
+          .translate((activeMap.width / 2) * (1 - k), (activeMap.height / 2) * (1 - k))
+          .scale(k);
+      };
+
+      const t = getCurrentTransform();
       const tx = mapX * t.k + t.x;
       const ty = mapY * t.k + t.y;
 
@@ -129,7 +213,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         y: rect.top + offsetY + ty * fitScale,
       };
     },
-    [worldMap.height, worldMap.width],
+    [activeMap.height, activeMap.width, isGlobe],
   );
 
   const projectScreenPointToMap = useCallback(
@@ -139,19 +223,25 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       const rect = svg.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return null;
 
-      const scaleX = rect.width / worldMap.width;
-      const scaleY = rect.height / worldMap.height;
+      const scaleX = rect.width / activeMap.width;
+      const scaleY = rect.height / activeMap.height;
       const fitScale = Math.min(scaleX, scaleY);
-      const offsetX = (rect.width - worldMap.width * fitScale) / 2;
-      const offsetY = (rect.height - worldMap.height * fitScale) / 2;
+      const offsetX = (rect.width - activeMap.width * fitScale) / 2;
+      const offsetY = (rect.height - activeMap.height * fitScale) / 2;
 
       const svgX = (clientX - rect.left - offsetX) / fitScale;
       const svgY = (clientY - rect.top - offsetY) / fitScale;
 
+      if (isGlobe) {
+        const k = globeScaleRef.current / BASE_GLOBE_SCALE;
+        const tx = (activeMap.width / 2) * (1 - k);
+        const ty = (activeMap.height / 2) * (1 - k);
+        return [(svgX - tx) / k, (svgY - ty) / k];
+      }
       const t = transformRef.current;
       return [(svgX - t.x) / t.k, (svgY - t.y) / t.k];
     },
-    [worldMap.height, worldMap.width],
+    [activeMap.height, activeMap.width, isGlobe],
   );
 
   const computeScreenBoundsForCountries = useCallback(
@@ -164,13 +254,19 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       let maxY = -Infinity;
 
       for (const c of countries) {
+        const metrics = activeMap.getCountryMetrics(c.code);
+        if (!metrics) continue;
         const [[bx0, by0], [bx1, by1]] =
-          c.bounds[1][0] - c.bounds[0][0] > worldMap.width * 0.65 ? c.primaryBounds : c.bounds;
+          !isGlobe && metrics.bounds[1][0] - metrics.bounds[0][0] > activeMap.width * 0.65
+            ? metrics.primaryBounds
+            : metrics.bounds;
         if (bx0 < minX) minX = bx0;
         if (by0 < minY) minY = by0;
         if (bx1 > maxX) maxX = bx1;
         if (by1 > maxY) maxY = by1;
       }
+
+      if (!Number.isFinite(minX)) return null;
 
       const topLeft = projectMapPointToScreen(minX, minY);
       const bottomRight = projectMapPointToScreen(maxX, maxY);
@@ -185,25 +281,43 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         cy: (topLeft.y + bottomRight.y) / 2,
       };
     },
-    [projectMapPointToScreen, worldMap.width],
+    [activeMap.width, isGlobe, projectMapPointToScreen],
   );
 
+  // Sync popover anchor bounding box whenever selection, view, or viewport settles
   useEffect(() => {
-    if (!panelOpen || selectedCountries.length === 0) return;
+    if (!panelOpen || selectedCountries.length === 0 || isSpinning || isAnimatingGlobe) return;
+
+    const visibleSelected = selectedCountries
+      .map((c) => activeMap.byCode.get(c.code))
+      .filter((c): c is ProjectedCountry => Boolean(c));
+    if (visibleSelected.length === 0) return;
 
     const sync = () => {
-      const bounds = computeScreenBoundsForCountries(selectedCountries);
+      const bounds = computeScreenBoundsForCountries(visibleSelected);
       if (bounds) updateAnchorBounds(bounds);
     };
 
     sync();
     window.addEventListener('resize', sync);
     return () => window.removeEventListener('resize', sync);
-  }, [computeScreenBoundsForCountries, panelOpen, selectedCountries, transform, updateAnchorBounds]);
+  }, [
+    activeMap,
+    computeScreenBoundsForCountries,
+    globeRotation,
+    globeScale,
+    isAnimatingGlobe,
+    isSpinning,
+    panelOpen,
+    selectedCountries,
+    transform,
+    updateAnchorBounds,
+  ]);
 
+  // Flat 2D mode: attach d3-zoom for smooth wheel/pinch zoom & pan
   useEffect(() => {
     const svgEl = svgRef.current;
-    if (!svgEl) return;
+    if (!svgEl || isGlobe) return;
 
     const behavior = zoom<SVGSVGElement, unknown>()
       .scaleExtent([1, 14])
@@ -259,7 +373,84 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     return () => {
       selection.on('.zoom', null);
     };
-  }, [cancelLongPress, cancelTransformAnimation, worldMap.height, worldMap.width]);
+  }, [cancelLongPress, cancelTransformAnimation, isGlobe, worldMap.height, worldMap.width]);
+
+  // 3D Globe mode: wheel zoom + drag-to-spin listeners
+  useEffect(() => {
+    const svgEl = svgRef.current;
+    if (!svgEl || !isGlobe) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      cancelTransformAnimation();
+      const factor = Math.exp(-e.deltaY * 0.0018);
+      globeScaleRef.current = Math.max(
+        MIN_GLOBE_SCALE,
+        Math.min(MAX_GLOBE_SCALE, globeScaleRef.current * factor),
+      );
+      if (globeZoomPendingFrameRef.current === null) {
+        globeZoomPendingFrameRef.current = window.requestAnimationFrame(() => {
+          globeZoomPendingFrameRef.current = null;
+          setGlobeScale(globeScaleRef.current);
+        });
+      }
+      dismissOnMoveRef.current();
+    };
+
+    const onWindowPointerMove = (e: PointerEvent) => {
+      const session = globeDragSessionRef.current;
+      if (!session || e.pointerId !== session.pointerId) return;
+
+      const dx = e.clientX - session.lastX;
+      const dy = e.clientY - session.lastY;
+      session.lastX = e.clientX;
+      session.lastY = e.clientY;
+
+      if (!session.moved) {
+        if (Math.hypot(e.clientX - session.startX, e.clientY - session.startY) < 4) return;
+        session.moved = true;
+        didPanDuringGestureRef.current = true;
+        cancelLongPress();
+        setIsSpinning(true);
+        setHoverPill(null);
+        dismissOnMoveRef.current();
+      }
+
+      const sensitivity = (0.32 * BASE_GLOBE_SCALE) / globeScaleRef.current;
+      const [curLon, curLat] = globeRotationRef.current;
+      const nextRot: [number, number] = [
+        normalizeLongitude(curLon + dx * sensitivity),
+        clampLatitude(curLat - dy * sensitivity),
+      ];
+      globeRotationRef.current = nextRot;
+
+      if (globePendingFrameRef.current === null) {
+        globePendingFrameRef.current = window.requestAnimationFrame(() => {
+          globePendingFrameRef.current = null;
+          setGlobeRotation([...globeRotationRef.current]);
+        });
+      }
+    };
+
+    const endSpin = (e: PointerEvent) => {
+      const session = globeDragSessionRef.current;
+      if (!session || e.pointerId !== session.pointerId) return;
+      globeDragSessionRef.current = null;
+      setIsSpinning(false);
+    };
+
+    svgEl.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('pointermove', onWindowPointerMove);
+    window.addEventListener('pointerup', endSpin);
+    window.addEventListener('pointercancel', endSpin);
+
+    return () => {
+      svgEl.removeEventListener('wheel', onWheel);
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', endSpin);
+      window.removeEventListener('pointercancel', endSpin);
+    };
+  }, [cancelLongPress, cancelTransformAnimation, isGlobe]);
 
   const applyTransform = useCallback(
     (next: ZoomTransform, animate = false) => {
@@ -282,11 +473,11 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
 
       const start = transformRef.current;
       const duration = 300;
-      const startTime = performance.now();
+      let startTime: number | null = null;
 
       const step = (now: number) => {
-        const elapsed = now - startTime;
-        const rawT = Math.min(1, elapsed / duration);
+        if (startTime === null) startTime = now;
+        const rawT = Math.max(0, Math.min(1, (now - startTime) / duration));
         const ease = 1 - Math.pow(1 - rawT, 3);
         const cur = zoomIdentity
           .translate(start.x + (next.x - start.x) * ease, start.y + (next.y - start.y) * ease)
@@ -308,10 +499,75 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     [cancelTransformAnimation],
   );
 
+  const animateGlobeTo = useCallback(
+    (targetRotation: [number, number], targetScale: number) => {
+      cancelTransformAnimation();
+
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+      if (prefersReduced || typeof window.requestAnimationFrame !== 'function') {
+        globeRotationRef.current = targetRotation;
+        globeScaleRef.current = targetScale;
+        setGlobeRotation(targetRotation);
+        setGlobeScale(targetScale);
+        return;
+      }
+
+      const [startLon, startLat] = globeRotationRef.current;
+      const startScale = globeScaleRef.current;
+      const deltaLon = (((targetRotation[0] - startLon + 540) % 360) + 360) % 360 - 180;
+      const deltaLat = targetRotation[1] - startLat;
+      const deltaScale = targetScale - startScale;
+
+      const duration = 360;
+      let startTime: number | null = null;
+      const isRotating = Math.abs(deltaLon) > 0.01 || Math.abs(deltaLat) > 0.01;
+      if (isRotating) {
+        setIsAnimatingGlobe(true);
+      }
+
+      const step = (now: number) => {
+        if (startTime === null) startTime = now;
+        const rawT = Math.max(0, Math.min(1, (now - startTime) / duration));
+        const ease = 1 - Math.pow(1 - rawT, 3);
+        if (isRotating) {
+          const nextRot: [number, number] = [
+            normalizeLongitude(startLon + deltaLon * ease),
+            clampLatitude(startLat + deltaLat * ease),
+          ];
+          globeRotationRef.current = nextRot;
+          setGlobeRotation(nextRot);
+        }
+        const nextScale = startScale + deltaScale * ease;
+        globeScaleRef.current = nextScale;
+        setGlobeScale(nextScale);
+
+        if (rawT < 1) {
+          animationFrameRef.current = window.requestAnimationFrame(step);
+        } else {
+          animationFrameRef.current = null;
+          if (isRotating) {
+            setIsAnimatingGlobe(false);
+          }
+        }
+      };
+
+      animationFrameRef.current = window.requestAnimationFrame(step);
+    },
+    [cancelTransformAnimation],
+  );
+
   useImperativeHandle(
     ref,
     () => ({
       zoomIn: () => {
+        if (isGlobe) {
+          const nextScale = Math.min(MAX_GLOBE_SCALE, globeScaleRef.current * 1.45);
+          animateGlobeTo(globeRotationRef.current, nextScale);
+          return;
+        }
         const t = transformRef.current;
         const nextK = Math.min(14, t.k * 1.55);
         const cx = worldMap.width / 2;
@@ -322,6 +578,11 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         applyTransform(next, true);
       },
       zoomOut: () => {
+        if (isGlobe) {
+          const nextScale = Math.max(MIN_GLOBE_SCALE, globeScaleRef.current / 1.45);
+          animateGlobeTo(globeRotationRef.current, nextScale);
+          return;
+        }
         const t = transformRef.current;
         const nextK = Math.max(1, t.k / 1.55);
         if (nextK <= 1.02) {
@@ -336,12 +597,17 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         applyTransform(next, true);
       },
       resetView: () => {
+        if (isGlobe) {
+          animateGlobeTo(DEFAULT_GLOBE_ROTATION, BASE_GLOBE_SCALE);
+          return;
+        }
         applyTransform(DEFAULT_TRANSFORM, true);
       },
     }),
-    [applyTransform, worldMap.height, worldMap.width],
+    [animateGlobeTo, applyTransform, isGlobe, worldMap.height, worldMap.width],
   );
 
+  // Focus/spin to country(ies) triggered by Search or "All Trips"
   useEffect(() => {
     if (!focusRequest || focusRequest.countryCodes.length === 0) return;
 
@@ -349,6 +615,14 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       .map((code) => worldMap.byCode.get(code))
       .filter((c): c is ProjectedCountry => Boolean(c));
     if (items.length === 0) return;
+
+    if (isGlobe) {
+      const avgLon = items.reduce((s, c) => s + c.geoCentroid[0], 0) / items.length;
+      const avgLat = items.reduce((s, c) => s + c.geoCentroid[1], 0) / items.length;
+      const targetScale = items.length === 1 && items[0].area < 250 ? 640 : 440;
+      animateGlobeTo([normalizeLongitude(-avgLon), clampLatitude(-avgLat)], targetScale);
+      return;
+    }
 
     let minX = Infinity;
     let minY = Infinity;
@@ -381,11 +655,23 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       .translate(targetX - centerX * desiredK, targetY - centerY * desiredK)
       .scale(desiredK);
     applyTransform(next, true);
-  }, [applyTransform, focusRequest, worldMap]);
+  }, [animateGlobeTo, applyTransform, focusRequest, isGlobe, worldMap]);
 
   const handleSvgPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     svgPointerDownPosRef.current = { x: e.clientX, y: e.clientY };
     didPanDuringGestureRef.current = false;
+
+    if (isGlobe && e.button === 0 && !e.metaKey && !e.ctrlKey) {
+      cancelTransformAnimation();
+      globeDragSessionRef.current = {
+        pointerId: e.pointerId,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+      };
+    }
   };
 
   const handleSvgClick = (e: ReactMouseEvent<SVGSVGElement>) => {
@@ -397,7 +683,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) {
       return;
     }
-    // Country paths call stopPropagation(), so clicks reaching the SVG are on empty ocean/background
     requestDismissPopover();
   };
 
@@ -440,18 +725,22 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       if (dist > 6) return;
     }
 
+    if (didPanDuringGestureRef.current) {
+      didPanDuringGestureRef.current = false;
+      e.stopPropagation();
+      return;
+    }
+
     e.stopPropagation();
 
-    // Form "+ Add destination" map-pick mode: clicking adds/toggles country in the current trip
     if (mapPickMode?.type === 'destination') {
       mapPickMode.onToggle(country.code);
       return;
     }
 
-    // Form custom stopover map-pick mode: clicking drops the stopover dot at exact lon/lat
     if (mapPickMode?.type === 'stopover') {
       const mapPt = projectScreenPointToMap(e.clientX, e.clientY);
-      const lonLat = mapPt ? worldMap.invertPoint(mapPt[0], mapPt[1]) : null;
+      const lonLat = mapPt ? activeMap.invertPoint(mapPt[0], mapPt[1]) : null;
       if (lonLat) {
         mapPickMode.onPickLocation({
           lon: lonLat[0],
@@ -492,7 +781,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       cancelLongPress();
     }
 
-    if (e.pointerType === 'touch' || isPanning) return;
+    if (e.pointerType === 'touch' || isPanning || isSpinning) return;
     setHoveredCode(country.code);
     const pillOffsetX = 14;
     const pillOffsetY = -36;
@@ -507,58 +796,79 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     setHoverPill((prev) => (prev?.country.code === code ? null : prev));
   };
 
-  const hoveredCountry = hoveredCode ? worldMap.byCode.get(hoveredCode) ?? null : null;
+  const hoveredCountry = hoveredCode ? activeMap.byCode.get(hoveredCode) ?? null : null;
+
+  const globeZoom = globeScale / BASE_GLOBE_SCALE;
+  const globeZoomTransform = zoomIdentity
+    .translate((activeMap.width / 2) * (1 - globeZoom), (activeMap.height / 2) * (1 - globeZoom))
+    .scale(globeZoom);
+  const activeTransform = isGlobe ? globeZoomTransform : transform;
+  const effectiveZoomK = activeTransform.k;
 
   const getLiftTransform = (country: ProjectedCountry): string => {
-    const [cx, cy] = country.centroid;
-    const liftY = -2.4 / Math.sqrt(transform.k);
-    const scaleBoost = country.area > 8000 ? 1.008 : country.area > 1200 ? 1.015 : 1.028;
+    const metrics = activeMap.getCountryMetrics(country.code);
+    if (!metrics) return '';
+    const [cx, cy] = metrics.centroid;
+    const liftY = -2.4 / Math.sqrt(effectiveZoomK);
+    const scaleBoost = metrics.area > 8000 ? 1.008 : metrics.area > 1200 ? 1.015 : 1.028;
     return `translate(${cx} ${cy + liftY}) scale(${scaleBoost}) translate(${-cx} ${-cy})`;
   };
 
-  // Pre-project active stopover routes into Equal Earth map coordinates
+  // Pre-project active stopover routes (curved geodesic arcs on 3D globe, straight lines on flat map)
   const projectedRoutes = useMemo(() => {
     return activeRoutes.map((route) => {
       const points = route.stopovers
         .map((stop) => {
-          const pt = worldMap.projectPoint(stop.lon, stop.lat);
+          const pt = activeMap.projectPoint(stop.lon, stop.lat);
           return pt ? { stop, x: pt[0], y: pt[1] } : null;
         })
         .filter((p): p is { stop: (typeof route.stopovers)[number]; x: number; y: number } =>
           Boolean(p),
         );
 
-      const pathD =
-        points.length >= 2
-          ? points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`).join(' ')
-          : '';
-
+      const pathD = activeMap.projectRoutePath(route.stopovers);
       return { ...route, points, pathD };
     });
-  }, [activeRoutes, worldMap]);
+  }, [activeMap, activeRoutes]);
 
-  const invK = 1 / transform.k;
+  const invK = 1 / effectiveZoomK;
   const dotRadius = 4.2 * invK;
   const dotStroke = 1.6 * invK;
   const labelFontSize = 10.5 * invK;
   const labelOffsetX = 7 * invK;
   const labelOffsetY = 3.5 * invK;
 
+  const isInteracting = isPanning || isSpinning;
+
   return (
-    <div className="map-stage">
+    <div className={`map-stage ${isGlobe ? 'is-globe' : 'is-flat'}`} data-projection={preferences.mapProjection}>
       <svg
         ref={svgRef}
-        className={`map-svg ${isPanning ? 'is-panning' : ''} ${
+        className={`map-svg ${isInteracting ? 'is-panning' : ''} ${
           mapPickMode ? 'is-picking' : ''
         }`}
-        viewBox={`0 0 ${worldMap.width} ${worldMap.height}`}
+        viewBox={`0 0 ${activeMap.width} ${activeMap.height}`}
         preserveAspectRatio="xMidYMid meet"
         role="img"
-        aria-label="Interactive flat 2D world atlas of visited countries"
+        aria-label={
+          isGlobe
+            ? 'Interactive 3D globe world atlas of visited countries'
+            : 'Interactive flat 2D world atlas of visited countries'
+        }
         onPointerDown={handleSvgPointerDown}
         onClick={handleSvgClick}
       >
         <defs>
+          <radialGradient id="globe-ocean-gradient" cx="38%" cy="30%" r="70%">
+            <stop offset="0%" stopColor="#FCFBF6" />
+            <stop offset="68%" stopColor="#EFEBE0" />
+            <stop offset="100%" stopColor="#DFD9C9" />
+          </radialGradient>
+          <radialGradient id="globe-shadow-gradient" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#1D2420" stopOpacity="0.16" />
+            <stop offset="65%" stopColor="#1D2420" stopOpacity="0.06" />
+            <stop offset="100%" stopColor="#1D2420" stopOpacity="0" />
+          </radialGradient>
           <filter id="country-lift-shadow" x="-18%" y="-18%" width="136%" height="145%">
             <feDropShadow
               dx="0"
@@ -579,14 +889,33 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           </filter>
         </defs>
 
-        <g transform={`translate(${transform.x}, ${transform.y}) scale(${transform.k})`}>
-          {worldMap.spherePathD && (
-            <path className="map-sphere" d={worldMap.spherePathD} aria-hidden="true" />
+        <g transform={`translate(${activeTransform.x}, ${activeTransform.y}) scale(${activeTransform.k})`}>
+          {isGlobe && (
+            <ellipse
+              cx={activeMap.width / 2}
+              cy={activeMap.height / 2 + BASE_GLOBE_SCALE + 18}
+              rx={BASE_GLOBE_SCALE * 0.84}
+              ry={22}
+              fill="url(#globe-shadow-gradient)"
+              aria-hidden="true"
+            />
+          )}
+
+          {activeMap.spherePathD && (
+            <path
+              className={isGlobe ? 'map-globe-sphere' : 'map-sphere'}
+              d={activeMap.spherePathD}
+              aria-hidden="true"
+            />
+          )}
+
+          {isGlobe && activeMap.graticulePathD && (
+            <path className="map-graticule" d={activeMap.graticulePathD} aria-hidden="true" />
           )}
 
           {/* Base countries layer */}
           <g className="map-countries">
-            {worldMap.countries.map((country) => {
+            {activeMap.countries.map((country) => {
               const isVisited = visitedCodes.has(country.code);
               const isSelected = effectiveSelectedCodes.has(country.code);
               const className = [
@@ -631,7 +960,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
                 />
               ))}
 
-            {hoveredCountry && (
+            {hoveredCountry && !isInteracting && (
               <g
                 className="country-elevated-motion"
                 transform={getLiftTransform(hoveredCountry)}
@@ -646,7 +975,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
             )}
           </g>
 
-          {/* Stopover routes layer — rendered crisply above selected/elevated countries */}
+          {/* Stopover routes layer */}
           {projectedRoutes.length > 0 && (
             <g className="map-routes-layer" aria-label="Trip stopover routes">
               {projectedRoutes.map((route) => (
@@ -717,7 +1046,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         </div>
       )}
 
-      {hoverPill && !isPanning && (
+      {hoverPill && !isInteracting && (
         <div
           className="map-hover-pill"
           style={{ left: `${hoverPill.x}px`, top: `${hoverPill.y}px` }}

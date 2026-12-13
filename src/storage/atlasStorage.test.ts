@@ -18,8 +18,9 @@ function createMemoryStorage() {
 }
 
 describe('storage/atlasStorage', () => {
-  it('defaults panelMode to popover and saves/restores multi-country trips & preferences', () => {
+  it('defaults panelMode to popover & mapProjection to flat and saves/restores multi-country trips & preferences', () => {
     expect(DEFAULT_PREFERENCES.panelMode).toBe('popover');
+    expect(DEFAULT_PREFERENCES.mapProjection).toBe('flat');
 
     const mem = createMemoryStorage();
     const repo = createLocalStorageRepository(mem);
@@ -39,6 +40,7 @@ describe('storage/atlasStorage', () => {
       preferences: {
         panelMode: 'side-panel',
         showAntarctica: true,
+        mapProjection: 'globe',
       },
     });
 
@@ -52,6 +54,7 @@ describe('storage/atlasStorage', () => {
     expect(loaded.data.preferences).toEqual({
       panelMode: 'side-panel',
       showAntarctica: true,
+      mapProjection: 'globe',
     });
   });
 

@@ -1,9 +1,22 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { createMockTrips } from '../data/mockTrips';
-import type { PanelMode, TripRecord } from '../domain/types';
+import type { MapProjectionMode, PanelMode, TripRecord } from '../domain/types';
 import { useAtlas } from '../state/AtlasContext';
 import { parseAtlasImport, serializeAtlasExport } from '../storage/atlasStorage';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+
+const PROJECTION_MODES: { value: MapProjectionMode; label: string; description: string }[] = [
+  {
+    value: 'flat',
+    label: 'Flat 2D Map (Equal Earth)',
+    description: 'Default — balanced area-preserving flat world projection.',
+  },
+  {
+    value: 'globe',
+    label: '3D Globe',
+    description: 'Interactive spherical globe—drag to spin, scroll to zoom.',
+  },
+];
 
 const PANEL_MODES: { value: PanelMode; label: string; description: string }[] = [
   {
@@ -49,6 +62,7 @@ export function SettingsDrawer() {
     preferences,
     trips,
     setShowAntarctica,
+    setMapProjection,
     setPanelMode,
     replaceAllTrips,
   } = useAtlas();
@@ -217,6 +231,25 @@ export function SettingsDrawer() {
             <h3 id="settings-map-display" className="settings-section-title">
               Map Display
             </h3>
+
+            <fieldset className="settings-radio-group" style={{ marginBottom: '0.75rem' }}>
+              <legend className="visually-hidden">Choose map projection</legend>
+              {PROJECTION_MODES.map((option) => (
+                <label key={option.value} className="settings-radio-card">
+                  <input
+                    type="radio"
+                    name="mapProjection"
+                    value={option.value}
+                    checked={preferences.mapProjection === option.value}
+                    onChange={() => setMapProjection(option.value)}
+                  />
+                  <span>
+                    <span className="settings-toggle-title">{option.label}</span>
+                    <span className="settings-toggle-desc">{option.description}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
 
             <label className="settings-toggle-row" htmlFor={antarcticaId}>
               <span>

@@ -2,6 +2,7 @@ import { isValidPartialDate, validateDateRange } from '../domain/date';
 import type {
   AtlasPreferences,
   AtlasStorageV1,
+  MapProjectionMode,
   PanelMode,
   PartialDate,
   TripRecord,
@@ -13,6 +14,7 @@ export const STORAGE_KEY = 'world-atlas:v1';
 export const DEFAULT_PREFERENCES: AtlasPreferences = {
   panelMode: 'popover',
   showAntarctica: false,
+  mapProjection: 'flat',
 };
 
 export interface LoadResult {
@@ -32,6 +34,10 @@ export interface AtlasRepository {
 
 function isPanelMode(value: unknown): value is PanelMode {
   return value === 'popover' || value === 'side-panel' || value === 'modal';
+}
+
+function isMapProjectionMode(value: unknown): value is MapProjectionMode {
+  return value === 'flat' || value === 'globe';
 }
 
 function sanitizePartialDate(raw: unknown): PartialDate | undefined {
@@ -262,6 +268,9 @@ export function createLocalStorageRepository(
             typeof rawPrefs.showAntarctica === 'boolean'
               ? rawPrefs.showAntarctica
               : DEFAULT_PREFERENCES.showAntarctica,
+          mapProjection: isMapProjectionMode(rawPrefs.mapProjection)
+            ? rawPrefs.mapProjection
+            : DEFAULT_PREFERENCES.mapProjection,
         };
 
         return {

@@ -1,5 +1,6 @@
+import { geoArea } from 'd3-geo';
 import { describe, expect, it } from 'vitest';
-import { getProjectedWorldMap } from './worldData';
+import { getNormalizedCountries, getProjectedWorldMap } from './worldData';
 
 describe('map/worldData', () => {
   it('excludes Antarctica by default and includes it when showAntarctica is true', () => {
@@ -38,6 +39,23 @@ describe('map/worldData', () => {
       expect(entity!.pathD.length, `Empty pathD for ${code}`).toBeGreaterThan(10);
       expect(Number.isFinite(entity!.centroid[0])).toBe(true);
       expect(Number.isFinite(entity!.centroid[1])).toBe(true);
+    }
+  });
+
+  it('never produces inverted spherical polygons (> 2*PI area) in full or simplified globe geometry', () => {
+    const normalized = getNormalizedCountries();
+    for (const country of normalized) {
+      if (country.code === 'ATA') continue;
+      const fullArea = geoArea({ type: 'Feature', properties: {}, geometry: country.geometry });
+      const simpArea = geoArea({
+        type: 'Feature',
+        properties: {},
+        geometry: country.simplifiedGeometry,
+      });
+      expect(fullArea, `Inverted full geometry for ${country.code}`).toBeLessThan(2 * Math.PI);
+      expect(simpArea, `Inverted simplified geometry for ${country.code}`).toBeLessThan(
+        2 * Math.PI,
+      );
     }
   });
 });

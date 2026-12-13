@@ -1,4 +1,5 @@
 export type PanelMode = 'popover' | 'side-panel' | 'modal';
+export type MapProjectionMode = 'flat' | 'globe';
 
 export interface PartialDate {
   year: number;
@@ -42,6 +43,7 @@ export interface TripInput {
 export interface AtlasPreferences {
   panelMode: PanelMode;
   showAntarctica: boolean;
+  mapProjection: MapProjectionMode;
 }
 
 export interface AtlasStorageV1 {

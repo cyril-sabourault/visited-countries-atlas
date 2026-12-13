@@ -69,6 +69,21 @@
   vector-effect: non-scaling-stroke;
 }
 
+.map-globe-sphere {
+  fill: url(#globe-ocean-gradient);
+  stroke: rgba(29, 36, 32, 0.16);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.map-graticule {
+  fill: none;
+  stroke: rgba(29, 36, 32, 0.055);
+  stroke-width: 0.55;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
 /* Base country polygons */
 .country-path {
   fill: var(--color-land-base);
