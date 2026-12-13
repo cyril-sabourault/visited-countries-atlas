@@ -86,6 +86,7 @@ interface AtlasContextValue {
   addTrip: (input: TripInput) => TripRecord;
   updateTrip: (tripId: string, patch: TripInput) => void;
   deleteTrip: (tripId: string) => void;
+  replaceAllTrips: (nextTrips: TripRecord[]) => void;
   setPanelMode: (mode: PanelMode) => void;
   setShowAntarctica: (show: boolean) => void;
   setAllTripsOpen: (open: boolean) => void;
@@ -439,6 +440,21 @@ export function AtlasProvider({
     [persist, preferences],
   );
 
+  const replaceAllTrips = useCallback(
+    (nextTrips: TripRecord[]) => {
+      setTrips(nextTrips);
+      persist(nextTrips, preferences);
+      setSelectedCountryCodes([]);
+      setPanelOpen(false);
+      setPanelDirty(false);
+      setMultiSelectActive(false);
+      setMapPickMode(null);
+      setDraftRoutePreview(null);
+      setAnchorBounds(null);
+    },
+    [persist, preferences],
+  );
+
   const setPanelMode = useCallback(
     (mode: PanelMode) => {
       setPreferences((prev) => {
@@ -527,6 +543,7 @@ export function AtlasProvider({
       addTrip,
       updateTrip,
       deleteTrip,
+      replaceAllTrips,
       setPanelMode,
       setShowAntarctica,
       setAllTripsOpen,
@@ -566,6 +583,7 @@ export function AtlasProvider({
       addTrip,
       updateTrip,
       deleteTrip,
+      replaceAllTrips,
       setPanelMode,
       setShowAntarctica,
       setAllTripsOpen,

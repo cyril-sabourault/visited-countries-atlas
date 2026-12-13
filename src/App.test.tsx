@@ -330,4 +330,38 @@ describe('World Atlas Phase 1 E2E flows', () => {
     fireEvent.keyDown(handle, { key: 'ArrowRight' });
     expect(parseInt(popover.style.left, 10)).toBe(movedLeft + 20);
   });
+
+  it('loads curated sample showcase trips from Settings (with multi-country trips, routes, and varied date formats)', async () => {
+    const user = userEvent.setup();
+    const repo = createLocalStorageRepository(createMemoryStorage());
+
+    const { container } = render(<App repository={repo} />);
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    const settings = screen.getByRole('dialog', { name: 'Settings' });
+
+    await user.click(within(settings).getByRole('button', { name: 'Load sample trips' }));
+
+    // Highlights visited countries including multi-country & split territories
+    expect(container.querySelector('path[data-country-code="CHN"]')!.getAttribute('data-visited')).toBe('true');
+    expect(container.querySelector('path[data-country-code="HKG"]')!.getAttribute('data-visited')).toBe('true');
+    expect(container.querySelector('path[data-country-code="FR-20R"]')!.getAttribute('data-visited')).toBe('true');
+    expect(container.querySelector('path[data-country-code="EC-W"]')!.getAttribute('data-visited')).toBe('true');
+    expect(container.querySelector('path[data-country-code="ISL"]')!.getAttribute('data-visited')).toBe('true');
+
+    // Selecting China shows 2 distinct colored stopover routes
+    await user.click(container.querySelector('path[data-country-code="CHN"]')!);
+    const chinaRoutes = Array.from(container.querySelectorAll('.trip-route-group'));
+    expect(chinaRoutes).toHaveLength(2);
+    expect(chinaRoutes[0].getAttribute('data-route-color')).not.toBe(
+      chinaRoutes[1].getAttribute('data-route-color'),
+    );
+
+    // All Trips vertical timeline shows multiple years + Date not set section
+    await user.click(screen.getByRole('button', { name: 'All Trips' }));
+    const drawer = screen.getByRole('dialog', { name: 'All Trips' });
+    expect(within(drawer).getByText('2026')).toBeInTheDocument();
+    expect(within(drawer).getByText('2025')).toBeInTheDocument();
+    expect(within(drawer).getByRole('heading', { name: 'Date not set' })).toBeInTheDocument();
+  });
 });
