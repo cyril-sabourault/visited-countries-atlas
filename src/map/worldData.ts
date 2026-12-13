@@ -1,0 +1,357 @@
+import { geoEqualEarth, geoPath } from 'd3-geo';
+import type { Feature, FeatureCollection, Geometry, MultiPolygon, Polygon, Position } from 'geojson';
+import { feature as topojsonFeature } from 'topojson-client';
+import type { Topology } from 'topojson-specification';
+import rawWorldTopology from 'world-atlas/countries-50m.json';
+import {
+  NAME_FALLBACK_META,
+  NUMERIC_TO_META,
+  SPLIT_TERRITORY_META,
+  type CountryMeta,
+} from '../data/countryMetadata';
+
+export const MAP_WIDTH = 1200;
+export const MAP_HEIGHT = 640;
+
+export interface NormalizedCountryFeature {
+  code: string;
+  name: string;
+  parentName?: string;
+  aliases: string[];
+  searchKey: string;
+  geometry: Polygon | MultiPolygon;
+}
+
+export interface ProjectedCountry {
+  code: string;
+  name: string;
+  parentName?: string;
+  aliases: string[];
+  searchKey: string;
+  pathD: string;
+  centroid: [number, number];
+  bounds: [[number, number], [number, number]];
+  primaryBounds: [[number, number], [number, number]];
+  area: number;
+}
+
+export interface ProjectedWorldMap {
+  width: number;
+  height: number;
+  countries: ProjectedCountry[];
+  byCode: Map<string, ProjectedCountry>;
+  spherePathD: string;
+}
+
+interface PolyBBox {
+  minLon: number;
+  maxLon: number;
+  minLat: number;
+  maxLat: number;
+}
+
+function getPolygonBBox(rings: Position[][]): PolyBBox {
+  let minLon = Infinity;
+  let maxLon = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+
+  for (const [lon, lat] of rings[0]) {
+    if (lon < minLon) minLon = lon;
+    if (lon > maxLon) maxLon = lon;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  }
+
+  return { minLon, maxLon, minLat, maxLat };
+}
+
+function makeGeometry(polygons: Position[][][]): Polygon | MultiPolygon {
+  if (polygons.length === 1) {
+    return { type: 'Polygon', coordinates: polygons[0] };
+  }
+  return { type: 'MultiPolygon', coordinates: polygons };
+}
+
+function normalizeSearchKey(meta: CountryMeta): string {
+  const parts = [meta.name, meta.code, ...(meta.aliases ?? []), ...(meta.parentName ? [meta.parentName] : [])];
+  return parts
+    .join(' ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+function classifySplitPolygon(parentCode: string, box: PolyBBox): string | null {
+  switch (parentCode) {
+    case 'FRA': {
+      if (box.minLon >= 8.3 && box.maxLon <= 9.8 && box.minLat >= 41.2 && box.maxLat <= 43.2) {
+        return 'FR-20R';
+      }
+      if (box.minLon >= -56 && box.maxLon <= -50 && box.minLat >= 1 && box.maxLat <= 7) {
+        return 'GUF';
+      }
+      if (box.minLon >= 54 && box.maxLon <= 57 && box.minLat >= -22 && box.maxLat <= -20) {
+        return 'REU';
+      }
+      if (box.minLon >= 44 && box.maxLon <= 46 && box.minLat >= -14 && box.maxLat <= -12) {
+        return 'MYT';
+      }
+      if (box.minLon >= -62.5 && box.maxLon <= -60.5 && box.minLat >= 14 && box.maxLat <= 15.2) {
+        return 'MTQ';
+      }
+      if (box.minLon >= -62.5 && box.maxLon <= -60.5 && box.minLat >= 15.5 && box.maxLat <= 17) {
+        return 'GLP';
+      }
+      return null;
+    }
+    case 'ITA': {
+      if (box.minLon >= 8.0 && box.maxLon <= 10.0 && box.minLat >= 38.7 && box.maxLat <= 41.4) {
+        return 'IT-88';
+      }
+      if (box.minLon >= 11.5 && box.maxLon <= 16.0 && box.minLat >= 36.4 && box.maxLat <= 38.5) {
+        return 'IT-82';
+      }
+      return null;
+    }
+    case 'ESP': {
+      if (box.maxLon <= -12 && box.minLat >= 27 && box.maxLat <= 30) {
+        return 'ES-CN';
+      }
+      if (box.minLon >= 1.0 && box.maxLon <= 5.0 && box.minLat >= 38.4 && box.maxLat <= 40.3) {
+        return 'ES-IB';
+      }
+      return null;
+    }
+    case 'PRT': {
+      if (box.minLon >= -18 && box.maxLon <= -16 && box.minLat >= 32 && box.maxLat <= 33.5) {
+        return 'PT-30';
+      }
+      if (box.maxLon <= -24 && box.minLat >= 36.5 && box.maxLat <= 40.5) {
+        return 'PT-20';
+      }
+      return null;
+    }
+    case 'USA': {
+      if (box.minLon >= -161 && box.maxLon <= -154 && box.minLat >= 18 && box.maxLat <= 23) {
+        return 'US-HI';
+      }
+      if (box.minLat >= 50) {
+        return 'US-AK';
+      }
+      return null;
+    }
+    case 'NOR': {
+      if (box.minLat >= 73 || box.maxLon < 0) {
+        return 'SJM';
+      }
+      return null;
+    }
+    case 'ECU': {
+      if (box.maxLon <= -85) {
+        return 'EC-W';
+      }
+      return null;
+    }
+    case 'YEM': {
+      if (box.minLon >= 53.1 && box.maxLat <= 13) {
+        return 'YE-SU';
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+let cachedNormalizedFeatures: NormalizedCountryFeature[] | null = null;
+
+export function getNormalizedCountries(): NormalizedCountryFeature[] {
+  if (cachedNormalizedFeatures) return cachedNormalizedFeatures;
+
+  const topology = rawWorldTopology as unknown as Topology;
+  const countriesObj = topology.objects.countries;
+  const fc = topojsonFeature(topology, countriesObj) as unknown as FeatureCollection<
+    Geometry,
+    { name?: string }
+  >;
+
+  const polygonsByCode = new Map<string, { meta: CountryMeta; polygons: Position[][][] }>();
+
+  const pushPolygons = (meta: CountryMeta, polys: Position[][][]) => {
+    const existing = polygonsByCode.get(meta.code);
+    if (existing) {
+      existing.polygons.push(...polys);
+    } else {
+      polygonsByCode.set(meta.code, { meta, polygons: [...polys] });
+    }
+  };
+
+  for (const feat of fc.features) {
+    if (!feat.geometry) continue;
+    if (feat.geometry.type !== 'Polygon' && feat.geometry.type !== 'MultiPolygon') continue;
+
+    const rawName = feat.properties?.name ?? 'Unknown';
+    const rawId = feat.id !== undefined ? String(feat.id).padStart(3, '0') : undefined;
+
+    // Resolve canonical metadata (merges Ashmore & Cartier Is. cleanly into AUS via id 036)
+    const meta: CountryMeta =
+      (rawId ? NUMERIC_TO_META[rawId] : undefined) ??
+      NAME_FALLBACK_META[rawName] ?? {
+        code: rawId ?? rawName.toUpperCase().replace(/[^A-Z0-9]+/g, '-'),
+        name: rawName,
+      };
+
+    const polys: Position[][][] =
+      feat.geometry.type === 'Polygon'
+        ? [feat.geometry.coordinates]
+        : feat.geometry.coordinates;
+
+    const parentKept: Position[][][] = [];
+    const splitBuckets = new Map<string, Position[][][]>();
+
+    for (const poly of polys) {
+      const box = getPolygonBBox(poly);
+      const splitCode = classifySplitPolygon(meta.code, box);
+      if (splitCode && SPLIT_TERRITORY_META[splitCode]) {
+        const list = splitBuckets.get(splitCode) ?? [];
+        list.push(poly);
+        splitBuckets.set(splitCode, list);
+      } else {
+        parentKept.push(poly);
+      }
+    }
+
+    if (parentKept.length > 0) {
+      pushPolygons(meta, parentKept);
+    }
+
+    for (const [splitCode, splitPolys] of splitBuckets.entries()) {
+      pushPolygons(SPLIT_TERRITORY_META[splitCode], splitPolys);
+    }
+  }
+
+  cachedNormalizedFeatures = Array.from(polygonsByCode.values())
+    .map(({ meta, polygons }) => ({
+      code: meta.code,
+      name: meta.name,
+      parentName: meta.parentName,
+      aliases: meta.aliases ?? [],
+      searchKey: normalizeSearchKey(meta),
+      geometry: makeGeometry(polygons),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return cachedNormalizedFeatures;
+}
+
+const projectedMapCache = new Map<boolean, ProjectedWorldMap>();
+
+export function getProjectedWorldMap(showAntarctica: boolean): ProjectedWorldMap {
+  const cached = projectedMapCache.get(showAntarctica);
+  if (cached) return cached;
+
+  const allNormalized = getNormalizedCountries();
+  const visible = showAntarctica
+    ? allNormalized
+    : allNormalized.filter((c) => c.code !== 'ATA');
+
+  const fc: FeatureCollection = {
+    type: 'FeatureCollection',
+    features: visible.map(
+      (c): Feature => ({
+        type: 'Feature',
+        properties: { code: c.code },
+        geometry: c.geometry,
+      }),
+    ),
+  };
+
+  const paddingX = 24;
+  const paddingY = showAntarctica ? 20 : 28;
+  const projection = geoEqualEarth().fitExtent(
+    [
+      [paddingX, paddingY],
+      [MAP_WIDTH - paddingX, MAP_HEIGHT - paddingY],
+    ],
+    fc,
+  );
+  const pathGen = geoPath(projection);
+
+  const countries: ProjectedCountry[] = [];
+  const byCode = new Map<string, ProjectedCountry>();
+
+  for (const item of visible) {
+    const geoFeature: Feature = {
+      type: 'Feature',
+      properties: { code: item.code },
+      geometry: item.geometry,
+    };
+    const pathD = pathGen(geoFeature) ?? '';
+    if (!pathD) continue;
+
+    const bounds = pathGen.bounds(geoFeature);
+    const area = pathGen.area(geoFeature);
+
+    // For MultiPolygons (e.g., Japan, Indonesia, Russia, USA), anchor visual centroid
+    // and primaryBounds on the largest projected polygon so popovers never get confused
+    // by antimeridian-wrapping islands.
+    let centroid: [number, number];
+    let primaryBounds: [[number, number], [number, number]] = bounds;
+    if (item.geometry.type === 'MultiPolygon') {
+      let bestArea = -1;
+      let bestCentroid: [number, number] = [MAP_WIDTH / 2, MAP_HEIGHT / 2];
+      let bestBounds: [[number, number], [number, number]] = bounds;
+      for (const polyCoords of item.geometry.coordinates) {
+        const subFeature: Feature = {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'Polygon', coordinates: polyCoords },
+        };
+        const subArea = pathGen.area(subFeature);
+        if (subArea > bestArea) {
+          const c = pathGen.centroid(subFeature);
+          if (Number.isFinite(c[0]) && Number.isFinite(c[1])) {
+            bestArea = subArea;
+            bestCentroid = c;
+            bestBounds = pathGen.bounds(subFeature);
+          }
+        }
+      }
+      centroid = bestCentroid;
+      primaryBounds = bestBounds;
+    } else {
+      const c = pathGen.centroid(geoFeature);
+      centroid = Number.isFinite(c[0]) && Number.isFinite(c[1]) ? c : [MAP_WIDTH / 2, MAP_HEIGHT / 2];
+    }
+
+    const projected: ProjectedCountry = {
+      code: item.code,
+      name: item.name,
+      parentName: item.parentName,
+      aliases: item.aliases,
+      searchKey: item.searchKey,
+      pathD,
+      centroid,
+      bounds,
+      primaryBounds,
+      area,
+    };
+
+    countries.push(projected);
+    byCode.set(projected.code, projected);
+  }
+
+  const spherePathD = pathGen({ type: 'Sphere' }) ?? '';
+
+  const result: ProjectedWorldMap = {
+    width: MAP_WIDTH,
+    height: MAP_HEIGHT,
+    countries,
+    byCode,
+    spherePathD,
+  };
+
+  projectedMapCache.set(showAntarctica, result);
+  return result;
+}

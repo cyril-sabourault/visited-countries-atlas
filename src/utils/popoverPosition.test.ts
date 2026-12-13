@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import { computePopoverPosition, type AnchorBounds } from './popoverPosition';
+
+function overlaps(
+  pop: { left: number; top: number; width: number; height: number },
+  anchor: AnchorBounds,
+): boolean {
+  const overlapW = Math.min(pop.left + pop.width, anchor.right) - Math.max(pop.left, anchor.left);
+  const overlapH = Math.min(pop.top + pop.height, anchor.bottom) - Math.max(pop.top, anchor.top);
+  return overlapW > 0 && overlapH > 0;
+}
+
+describe('utils/popoverPosition', () => {
+  const vw = 1440;
+  const vh = 900;
+  const popW = 390;
+  const popH = 480;
+
+  it('places popover to the right of a left-half country with zero overlap', () => {
+    const brazil: AnchorBounds = {
+      left: 340,
+      top: 420,
+      right: 520,
+      bottom: 640,
+      cx: 430,
+      cy: 530,
+    };
+    const pos = computePopoverPosition({
+      anchor: brazil,
+      popoverWidth: popW,
+      popoverHeight: popH,
+      viewportWidth: vw,
+      viewportHeight: vh,
+    });
+
+    expect(pos.placement).toBe('right');
+    expect(pos.left).toBeGreaterThanOrEqual(brazil.right + 18);
+    expect(overlaps({ ...pos, width: popW, height: popH }, brazil)).toBe(false);
+  });
+
+  it('places popover to the left of a right-half country with zero overlap', () => {
+    const japan: AnchorBounds = {
+      left: 1120,
+      top: 260,
+      right: 1210,
+      bottom: 390,
+      cx: 1165,
+      cy: 325,
+    };
+    const pos = computePopoverPosition({
+      anchor: japan,
+      popoverWidth: popW,
+      popoverHeight: popH,
+      viewportWidth: vw,
+      viewportHeight: vh,
+    });
+
+    expect(pos.placement).toBe('left');
+    expect(pos.left + popW).toBeLessThanOrEqual(japan.left - 18);
+    expect(overlaps({ ...pos, width: popW, height: popH }, japan)).toBe(false);
+  });
+
+  it('falls back below a very wide northern country (e.g. Russia) with zero overlap', () => {
+    const russia: AnchorBounds = {
+      left: 360,
+      top: 90,
+      right: 1180,
+      bottom: 290,
+      cx: 770,
+      cy: 190,
+    };
+    const pos = computePopoverPosition({
+      anchor: russia,
+      popoverWidth: popW,
+      popoverHeight: popH,
+      viewportWidth: vw,
+      viewportHeight: vh,
+    });
+
+    expect(pos.placement).toBe('bottom');
+    expect(pos.top).toBeGreaterThanOrEqual(russia.bottom + 18);
+    expect(overlaps({ ...pos, width: popW, height: popH }, russia)).toBe(false);
+  });
+
+  it('stays strictly within viewport margins on narrow edges', () => {
+    const tinyRightEdge: AnchorBounds = {
+      left: 1380,
+      top: 800,
+      right: 1410,
+      bottom: 840,
+      cx: 1395,
+      cy: 820,
+    };
+    const pos = computePopoverPosition({
+      anchor: tinyRightEdge,
+      popoverWidth: popW,
+      popoverHeight: popH,
+      viewportWidth: vw,
+      viewportHeight: vh,
+    });
+
+    expect(pos.left).toBeGreaterThanOrEqual(16);
+    expect(pos.left + popW).toBeLessThanOrEqual(vw - 16);
+    expect(pos.top).toBeGreaterThanOrEqual(72);
+    expect(pos.top + popH).toBeLessThanOrEqual(vh - 16);
+    expect(overlaps({ ...pos, width: popW, height: popH }, tinyRightEdge)).toBe(false);
+  });
+});
