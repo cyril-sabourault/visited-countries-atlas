@@ -1,8 +1,8 @@
 # Product Requirements Document (PRD): Personal Visited-Countries World Atlas
 
-**Document Status:** Aligned - Ready for Design & Development  
-**Version:** 1.1 (Phase 1 - Frontend MVP)  
-**Target Release:** Iteration 1 (Client-Side SPA)  
+**Document Status:** Aligned - Phase 1 Shipped; Phase 2 Ready for Planning & Development  
+**Version:** 2.0 (Phase 1 Shipped + Phase 2 Auth & Cloud Sync Aligned)  
+**Target Release:** Iteration 2 (Optional Google Accounts & Cloud Firestore Sync)  
 **Reference Inspiration:** [Where We Live, and Where We Don't](https://wherewelive.bogachev.fr)
 
 ---
@@ -102,11 +102,25 @@ The product takes visual and experiential inspiration from **[Where We Live, and
 - Social features (public profiles, following friends, leaderboards, comments).
 - Itinerary planning, flight/booking imports, or expense tracking.
 
-### Phase 2: Iteration 2 - Accounts & Cloud Persistence (Next Planned Iteration)
+### Phase 2: Iteration 2 - Accounts & Cloud Persistence (Current Planning Scope)
 
-- User accounts and authentication.
-- Server-side storage of visited countries and trip records, synced across browsers and devices.
-- Seamless migration path so existing Phase 1 `localStorage` data can be carried into a new user account without re-entry.
+- **Backend & Cost Profile:** **Firebase Authentication + Cloud Firestore (Spark free tier)** — zero backend server to maintain, never pauses on inactivity, works directly from static GitHub Pages hosting (`atlas.sabourau.lt` + `localhost`), with strict per-user Firestore Security Rules (`request.auth.uid == uid`).
+- **Authentication Provider:** **Google Sign-In only** via one-click popup — zero password or email-verification management, automatically supplying profile photo and display name/initial.
+- **Anonymous-First Usage:** The application remains 100% usable without an account or sign-in via browser `localStorage`.
+- **Minimal Top-Right HUD Integration:**
+  - **Signed out:** `[All Trips | Sign in | ⚙]` in the top-right HUD pill (plus a Sign-in card at the top of Settings).
+  - **Signed in:** collapses into `[All Trips | Avatar]` showing the user's circular profile picture (or colored initial fallback); clicking the avatar opens Settings.
+- **First-Time Migration & Conflict Resolution on Sign-In:**
+  - **0 cloud trips + local trips exist:** silently upload local trips and synced map settings into the newly created cloud profile.
+  - **Cloud trips exist + 0 local trips:** silently load cloud trips and synced map settings.
+  - **Both local trips and cloud trips exist (conflict):** display an **Interactive Conflict Dialog** summarizing counts (*"X local trips on this device · Y trips in your account"*) with 3 explicit actions: **Merge both** (deduplicated union), **Keep cloud trips** (discard local trips, preventing demo/mock trips from polluting a real account), or **Replace cloud with local**.
+- **Sign-Out & Account Deletion (Settings → Account):**
+  - **Sign out:** clears the local trip cache and returns to a clean empty anonymous atlas (protects shared devices and avoids false conflict dialogs on next login).
+  - **Delete account & cloud data:** behind a red confirmation modal; wipes the user's Firestore documents and deletes their Firebase Auth user (handling Google re-authentication popup when Firebase requires a recent login).
+- **Synced vs. Per-Device Settings Split:**
+  - **Synced Settings (Firestore):** Map Display (`mapProjection`: Flat 2D / 3D Globe, `showAntarctica`).
+  - **This Device (`localStorage`):** Trip Form Panel Style (`panelMode`: Anchored Popover / Side Panel), kept per device to match different screen ratios.
+- **Offline Persistence & Real-Time Multi-Device Sync:** Firestore IndexedDB offline persistence + live `onSnapshot` listeners so edits feel instant offline, auto-sync on reconnect, and reflect live across tabs/devices, with a quiet sync status indicator (`Synced`, `Syncing…`, `Offline`) inside Settings.
 
 ### Future Exploration (Post-Phase 2 Ideas)
 
@@ -229,6 +243,21 @@ Requirements are prioritized as **P0 (Must-Have for MVP)** and **P1 (Should-Have
 | FR-8.3 | P1 | **Resilience to Empty or Restricted Storage:** Empty storage loads a clean unvisited map; unavailable/corrupted storage never crashes the app and surfaces a calm, non-blocking notice. | App remains usable in private browsing or restricted environments with transparent user feedback. |
 | FR-8.4 | P1 | **Phase 2 Migration-Ready Data Structure:** Records are keyed by stable ISO country/territory identifiers with a versioned schema wrapper so Phase 2 account sync can migrate Phase 1 local data cleanly. | No reliance on fragile display-name matching. |
 
+### FR-9: Accounts, Authentication & Cloud Sync (Phase 2)
+
+| ID | Priority | Requirement | Acceptance Criteria |
+| :--- | :--- | :--- | :--- |
+| FR-9.1 | P0 | **Anonymous-First Access:** Users can explore the map and log/edit/export trips in `localStorage` without ever creating an account or signing in. | Zero forced login prompts; signed-out experience remains identical in speed and capability. |
+| FR-9.2 | P0 | **One-Click Google Sign-In:** Users can sign in with Google via Firebase Auth popup from either the top-right HUD (`Sign in`) or the Account card at the top of Settings. | Popup completes cleanly on `atlas.sabourau.lt` and `localhost`; user profile photo (or initial fallback), name, and email appear immediately. |
+| FR-9.3 | P0 | **Top-Right HUD Avatar Replacement:** When signed out, the top-right pill shows `[All Trips \| Sign in \| ⚙]`. When signed in, it collapses to `[All Trips \| Avatar]` displaying the user's circular photo (or colored initial circle if no photo / image load error). | Clicking the circular avatar opens the Settings drawer (with Account details at the top). |
+| FR-9.4 | P0 | **Seamless First-Account Migration:** Signing in for the first time (0 cloud trips) when local trips exist automatically saves all local trips and synced map settings to Firestore without interrupting the user. | Reloading or opening another browser with the same Google account immediately restores those trips. |
+| FR-9.5 | P0 | **Interactive Local/Cloud Conflict Resolution:** When signing in and BOTH local trips and cloud trips are non-empty (and differ), an Interactive Conflict Dialog opens showing trip counts and offering **Merge both**, **Keep cloud trips**, and **Replace cloud with local**. | All 3 actions execute atomically without silent data loss; Merge deduplicates identical trip IDs (keeping the newer `updatedAt`) and matching content signatures. Returning users with 0 local trips load cloud trips silently with no dialog. |
+| FR-9.6 | P0 | **Clean Sign-Out:** Clicking **Sign out** in Settings signs out of Firebase Auth, unsubscribes Firestore listeners, and clears local trip data from `localStorage`, returning to an empty anonymous atlas. | Shared browsers retain no private trip memories after sign-out, and signing back in later reloads cloud trips without false conflict dialogs. |
+| FR-9.7 | P0 | **Synced vs. Per-Device Settings:** Settings separates **Synced Settings** (`mapProjection`, `showAntarctica`, stored in Firestore `users/{uid}`) from **This Device** (`panelMode`, stored in `localStorage`). | Changing Map Display syncs across devices; changing Panel Style stays local to each browser/screen ratio. |
+| FR-9.8 | P0 | **Offline Persistence & Live Multi-Device Sync:** While signed in, Firestore offline persistence caches data locally and `onSnapshot` listeners reflect edits live across tabs/devices. Settings displays a quiet sync status indicator (`Synced`, `Syncing…`, `Offline`). | Edits made while disconnected persist across reloads and sync automatically upon reconnection; remote changes appear without manual refresh. |
+| FR-9.9 | P0 | **Account & Cloud Data Deletion:** Signed-in users can delete their cloud data and Firebase Auth account from Settings behind a red confirmation modal. | All `users/{uid}/trips/*` documents and `users/{uid}` are deleted, the Firebase Auth account is removed (re-authenticating via Google popup if required by Firebase), and the app returns cleanly to an empty signed-out atlas. |
+| FR-9.10 | P0 | **Per-User Data Isolation (Security Rules):** Cloud Firestore Security Rules enforce strict ownership (`request.auth != null && request.auth.uid == uid`) and schema validation on every read and write. | No authenticated or unauthenticated client can read, list, modify, or delete another user's profile or trip documents. |
+
 ---
 
 ## 9. Conceptual Data Model (User-Facing)
@@ -250,10 +279,16 @@ Without prescribing technical implementation or backend schema, the user's atlas
 
 - **Visited Status:** Derived automatically - a country is **visited** if it has `>= 1` Trip Record, and **unvisited** if it has `0` Trip Records.
 
-### UI Preferences (Local)
+### UI Preferences & Cloud Storage Layout (Phase 2)
 
-- **Panel Presentation Mode:** `side-panel` (default) | `modal` | `popover`.
-- **Map Display - Show Antarctica:** `false` (default) | `true`.
+- **Synced Settings (Firestore `users/{uid}` when signed in; `localStorage` fallback when signed out):**
+  - `mapProjection`: `'flat'` (default) | `'globe'`
+  - `showAntarctica`: `false` (default) | `true`
+  - `updatedAt`: ISO-8601 timestamp
+- **Per-Device Settings (always `localStorage`):**
+  - `panelMode`: `'popover'` (default) | `'side-panel'`
+- **Cloud Trip Records (Firestore `users/{uid}/trips/{tripId}`):**
+  - One document per `TripRecord` (`id`, `countryCodes[]`, optional `startDate`, optional `endDate`, `notes`, optional `stopovers[]`, `createdAt`, `updatedAt`). Keeps individual writes small and atomic, avoids the 1 MB single-document cap, and cleanly supports per-trip conflict merges and offline mutations.
 
 ---
 
@@ -298,6 +333,12 @@ Without prescribing technical implementation or backend schema, the user's atlas
 | **Hovering rapidly across dense borders** | Only one country is elevated/highlighted at a time; no queued animations or stuck elevated polygons. |
 | **Unsaved changes in Add/Edit Trip form** | Closing while dirty (typed notes/date) protects against accidental loss (e.g., lightweight confirm or explicit Cancel vs. Save). |
 | **Browser local storage unavailable or full** | App remains interactive for the session and displays a calm, non-blocking warning that changes cannot be persisted locally. |
+| **Signing in with both local trips and existing cloud trips** | Opens the Interactive Conflict Dialog with counts and 3 clear options (**Merge both**, **Keep cloud trips**, **Replace cloud with local**) before writing to Firestore or overwriting local state. |
+| **User loaded Demo/Mock trips while signed out, then signs into real account** | Interactive Conflict Dialog catches the mismatch so the user can choose **Keep cloud trips** and avoid polluting their cloud atlas with mock data. |
+| **User clicks Sign out on a shared computer** | Local trip cache is cleared immediately, returning to an empty anonymous atlas; per-device `panelMode` preference stays intact. |
+| **User edits trips while signed in and offline** | Firestore IndexedDB offline cache persists edits immediately, Settings displays `Offline — changes saved locally`, and changes sync automatically once back online. |
+| **Google profile picture missing or blocked (`photoURL` 403/404)** | Avatar circle automatically falls back to a crisp editorial initial badge derived from `displayName` or `email`. |
+| **Deleting account after a long-lived session (`auth/requires-recent-login`)** | App transparently prompts Google popup re-authentication (`reauthenticateWithPopup`) before finishing Firestore cleanup and Auth account deletion. |
 
 ---
 
@@ -337,4 +378,12 @@ All open alignment questions from v1.0 have been resolved before development:
 | **Color Theme** | **Light editorial muted palette** by default (warm off-white/stone ocean, muted neutral-gray unvisited land, refined highlight accent for visited countries). |
 | **Country & Territory Granularity** | **Broader ISO countries & major territories (~240 independently selectable entities)** so places like Greenland, Hong Kong, Puerto Rico, Taiwan, and French Polynesia highlight independently. |
 | **On-Canvas Minimal Controls** | Minimal floating corner controls: **zoom/pan + reset**, **quiet visited counter**, **collapsible country search**, **"All Trips" toggle**, and **panel-mode switcher**. |
-| **Phase 1 Export / Import Backup** | **Deferred / Skipped in Phase 1** - rely strictly on browser `localStorage` now and address durable backup/sync via Phase 2 user accounts. |
+| **Phase 1 Export / Import Backup** | Added in Phase 1 post-MVP polish as JSON export/import in Settings; retained alongside Phase 2 cloud sync for user data portability. |
+| **Phase 2 Auth & Cloud Stack** | **Firebase Auth + Cloud Firestore (Spark free tier)** — zero backend server, never pauses on inactivity, works directly from GitHub Pages with strict per-user Security Rules. |
+| **Phase 2 Sign-In Provider** | **Google Sign-In only** (1-click popup; automatic avatar + name/initial; zero password/email management). |
+| **Phase 2 Top-Right HUD** | Signed out: **`[All Trips \| Sign in \| ⚙]`**. Signed in: **`[All Trips \| Avatar]`** (circular user photo or initial; clicking opens Settings). |
+| **Phase 2 Conflict Resolution** | Silent upload when `0` cloud trips; silent load when `0` local trips; **Interactive Conflict Dialog** (**Merge both** / **Keep cloud trips** / **Replace cloud with local**) whenever both local and cloud trips exist. |
+| **Phase 2 Sign-Out Behavior** | **Clear local trip cache on sign-out** to protect shared devices and prevent false conflict prompts on next login. |
+| **Phase 2 Settings Sync Split** | Two explicit sections in Settings: **Synced Settings** (`mapProjection`, `showAntarctica` in Firestore) and **This Device** (`panelMode` in `localStorage`). |
+| **Phase 2 Sync Strategy** | **Firestore offline persistence + live `onSnapshot` sync** with quiet sync status badge (`Synced`, `Syncing…`, `Offline`) in Settings. |
+| **Phase 2 Account Controls** | Account card at top of Settings with **Sign out** and red-confirmed **Delete account & cloud data**. |
