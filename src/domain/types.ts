@@ -1,4 +1,4 @@
-export type PanelMode = 'popover' | 'side-panel' | 'modal';
+export type PanelMode = 'popover' | 'side-panel';
 export type MapProjectionMode = 'flat' | 'globe';
 
 export interface PartialDate {

@@ -12,54 +12,6 @@ import { useAtlas } from '../state/AtlasContext';
 import { computePopoverPosition, type PopoverCoordinates } from '../utils/popoverPosition';
 import { CountryPanelContent, type PanelDragHandlers } from './CountryPanelContent';
 
-let cachedDisplayTransitionSupport: boolean | undefined;
-
-function canTransitionDisplay(): boolean {
-  if (cachedDisplayTransitionSupport !== undefined) return cachedDisplayTransitionSupport;
-  if (
-    typeof window === 'undefined' ||
-    !window.CSS?.supports?.('transition-behavior', 'allow-discrete') ||
-    !document.body
-  ) {
-    return false;
-  }
-  const probe = document.createElement('div');
-  probe.style.cssText = 'transition: display 1s allow-discrete !important; display: block;';
-  document.body.appendChild(probe);
-  void getComputedStyle(probe).display;
-  probe.style.display = 'none';
-  cachedDisplayTransitionSupport = getComputedStyle(probe).display === 'block';
-  probe.remove();
-  return cachedDisplayTransitionSupport;
-}
-
-function supportsTopLayerExit(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    Boolean(window.CSS?.supports?.('overlay', 'auto')) &&
-    canTransitionDisplay()
-  );
-}
-
-async function closeDialogAnimated(dialog: HTMLDialogElement): Promise<void> {
-  if (!dialog.open) return;
-  if (!supportsTopLayerExit() && typeof dialog.getAnimations === 'function') {
-    dialog.setAttribute('data-closing', '');
-    const animations = dialog.getAnimations({ subtree: true });
-    if (animations.length > 0) {
-      await Promise.race([
-        Promise.allSettled(animations.map((a) => a.finished)),
-        new Promise((r) => setTimeout(r, 350)),
-      ]);
-    }
-    if (!dialog.hasAttribute('data-closing')) return;
-    dialog.removeAttribute('data-closing');
-  }
-  if (dialog.open) {
-    dialog.close();
-  }
-}
-
 function clampToViewport(
   left: number,
   top: number,
@@ -84,12 +36,11 @@ export function CountryPanelContainer() {
     panelDirty,
     popoverDismissRequest,
     setPanelDirty,
+    setPanelMode,
     closeCountryPanel,
   } = useAtlas();
   const headingId = useId();
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const popoverRef = useRef<HTMLDivElement | null>(null);
-  const sideRef = useRef<HTMLElement | null>(null);
+  const containerRef = useRef<HTMLElement | null>(null);
 
   const [dirtyPromptVisible, setDirtyPromptVisible] = useState(false);
   const [popoverCoords, setPopoverCoords] = useState<PopoverCoordinates | null>(null);
@@ -109,15 +60,10 @@ export function CountryPanelContainer() {
   const announcementTimerRef = useRef<number | null>(null);
 
   const isVisible = panelOpen && selectedCountries.length > 0;
+  const isPopover = preferences.panelMode === 'popover';
   const selectionKey = selectedCountries.map((c) => c.code).join(',');
 
-  const getActiveContainerEl = useCallback((): HTMLElement | null => {
-    if (preferences.panelMode === 'modal') return dialogRef.current;
-    if (preferences.panelMode === 'side-panel') return sideRef.current;
-    return popoverRef.current;
-  }, [preferences.panelMode]);
-
-  // Reset manual drag position & collapsed state when switching country, closing panel, or changing mode
+  // Reset manual drag position & collapsed state when switching country, closing, or switching mode
   useEffect(() => {
     setDragPosition(null);
     setIsDragging(false);
@@ -144,21 +90,18 @@ export function CountryPanelContainer() {
     }, 1000);
   }, []);
 
-  const movePanelTo = useCallback(
-    (left: number, top: number) => {
-      const el = getActiveContainerEl();
-      const width = el && el.offsetWidth > 0 ? el.offsetWidth : 390;
-      const height = el && el.offsetHeight > 0 ? el.offsetHeight : 420;
-      setDragPosition(clampToViewport(left, top, width, height));
-    },
-    [getActiveContainerEl],
-  );
+  const movePanelTo = useCallback((left: number, top: number) => {
+    const el = containerRef.current;
+    const width = el && el.offsetWidth > 0 ? el.offsetWidth : 390;
+    const height = el && el.offsetHeight > 0 ? el.offsetHeight : 420;
+    setDragPosition(clampToViewport(left, top, width, height));
+  }, []);
 
   // Re-clamp dragged panel on viewport resize
   useEffect(() => {
     if (!dragPosition || !isVisible) return;
     const onResize = () => {
-      const el = getActiveContainerEl();
+      const el = containerRef.current;
       if (!el) return;
       setDragPosition((prev) =>
         prev
@@ -173,9 +116,9 @@ export function CountryPanelContainer() {
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [dragPosition, getActiveContainerEl, isVisible]);
+  }, [dragPosition, isVisible]);
 
-  // Document-level pointer fallback (ensures smooth dragging even if pointer capture isn't supported)
+  // Document-level pointer drag listeners
   useEffect(() => {
     const onWindowPointerMove = (e: PointerEvent) => {
       const session = dragSessionRef.current;
@@ -205,36 +148,33 @@ export function CountryPanelContainer() {
     };
   }, [movePanelTo]);
 
-  const handleDragPointerDown = useCallback(
-    (e: ReactPointerEvent<HTMLElement>) => {
-      if (e.button !== 0) return;
-      const target = e.target as HTMLElement;
-      const control = target.closest('button, input, select, textarea, a');
-      if (control && control !== e.currentTarget) return;
+  const handleDragPointerDown = useCallback((e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    const control = target.closest('button, input, select, textarea, a');
+    if (control && control !== e.currentTarget) return;
 
-      const containerEl = getActiveContainerEl();
-      if (!containerEl) return;
+    const containerEl = containerRef.current;
+    if (!containerEl) return;
 
-      const rect = containerEl.getBoundingClientRect();
-      dragSessionRef.current = {
-        pointerId: e.pointerId,
-        offsetX: e.clientX - rect.left,
-        offsetY: e.clientY - rect.top,
-        startX: e.clientX,
-        startY: e.clientY,
-        moved: false,
-      };
+    const rect = containerEl.getBoundingClientRect();
+    dragSessionRef.current = {
+      pointerId: e.pointerId,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+    };
 
-      if (typeof e.currentTarget.setPointerCapture === 'function') {
-        try {
-          e.currentTarget.setPointerCapture(e.pointerId);
-        } catch {
-          // Ignore synthetic pointerId errors in non-browser test environments
-        }
+    if (typeof e.currentTarget.setPointerCapture === 'function') {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic pointerId errors in non-browser test environments
       }
-    },
-    [getActiveContainerEl],
-  );
+    }
+  }, []);
 
   const handleDragLostCapture = useCallback(() => {
     dragSessionRef.current = null;
@@ -254,7 +194,7 @@ export function CountryPanelContainer() {
       if (!delta) return;
 
       e.preventDefault();
-      const containerEl = getActiveContainerEl();
+      const containerEl = containerRef.current;
       if (!containerEl) return;
       const rect = containerEl.getBoundingClientRect();
       const baseLeft = dragPosition ? dragPosition.left : rect.left;
@@ -262,7 +202,7 @@ export function CountryPanelContainer() {
       movePanelTo(baseLeft + delta[0], baseTop + delta[1]);
       announceMove(delta[2]);
     },
-    [announceMove, dragPosition, getActiveContainerEl, movePanelTo],
+    [announceMove, dragPosition, movePanelTo],
   );
 
   const dragHandlers: PanelDragHandlers = {
@@ -277,112 +217,28 @@ export function CountryPanelContainer() {
       setDirtyPromptVisible(true);
       return;
     }
-    if (preferences.panelMode === 'modal' && dialogRef.current?.open) {
-      void closeDialogAnimated(dialogRef.current).then(() => {
-        closeCountryPanel();
-      });
-    } else {
-      closeCountryPanel();
-    }
-  }, [closeCountryPanel, panelDirty, preferences.panelMode]);
+    closeCountryPanel();
+  }, [closeCountryPanel, panelDirty]);
 
   const handleForceClose = useCallback(() => {
     setDirtyPromptVisible(false);
     setPanelDirty(false);
-    if (preferences.panelMode === 'modal' && dialogRef.current?.open) {
-      void closeDialogAnimated(dialogRef.current).then(() => {
-        closeCountryPanel();
-      });
-    } else {
-      closeCountryPanel();
-    }
-  }, [closeCountryPanel, preferences.panelMode, setPanelDirty]);
+    closeCountryPanel();
+  }, [closeCountryPanel, setPanelDirty]);
 
   const lastHandledDismissRef = useRef(popoverDismissRequest);
 
   useEffect(() => {
     if (popoverDismissRequest === lastHandledDismissRef.current) return;
     lastHandledDismissRef.current = popoverDismissRequest;
-    if (isVisible && preferences.panelMode === 'popover') {
+    if (isVisible && isPopover) {
       handleRequestClose();
     }
-  }, [handleRequestClose, isVisible, popoverDismissRequest, preferences.panelMode]);
+  }, [handleRequestClose, isPopover, isVisible, popoverDismissRequest]);
 
-  // Centered Modal: Native <dialog> lifecycle, Escape interception, and Safari light-dismiss fallback
+  // Global Escape handler
   useEffect(() => {
-    if (preferences.panelMode !== 'modal') return;
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    if (isVisible && !dialog.open) {
-      dialog.removeAttribute('data-closing');
-      if (typeof dialog.showModal === 'function') {
-        dialog.showModal();
-      } else {
-        dialog.setAttribute('open', '');
-      }
-    } else if (!isVisible && dialog.open) {
-      dialog.close();
-    }
-  }, [isVisible, preferences.panelMode]);
-
-  useEffect(() => {
-    if (preferences.panelMode !== 'modal' || !isVisible) return;
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-
-    const onCancel = (e: Event) => {
-      e.preventDefault();
-      handleRequestClose();
-    };
-
-    const onClose = () => {
-      dialog.returnValue = '';
-      if (isVisible) {
-        closeCountryPanel();
-      }
-    };
-
-    dialog.addEventListener('cancel', onCancel);
-    dialog.addEventListener('close', onClose);
-
-    const supportsClosedBy =
-      typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
-
-    let pressedOutside = false;
-    const isOutside = (e: PointerEvent) => {
-      const r = dialog.getBoundingClientRect();
-      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-    };
-
-    const onPointerDown = (e: PointerEvent) => {
-      pressedOutside = isOutside(e);
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      if (pressedOutside && isOutside(e)) {
-        handleRequestClose();
-      }
-      pressedOutside = false;
-    };
-
-    if (!supportsClosedBy) {
-      dialog.addEventListener('pointerdown', onPointerDown);
-      dialog.addEventListener('pointerup', onPointerUp);
-    }
-
-    return () => {
-      dialog.removeEventListener('cancel', onCancel);
-      dialog.removeEventListener('close', onClose);
-      if (!supportsClosedBy) {
-        dialog.removeEventListener('pointerdown', onPointerDown);
-        dialog.removeEventListener('pointerup', onPointerUp);
-      }
-    };
-  }, [closeCountryPanel, handleRequestClose, isVisible, preferences.panelMode]);
-
-  // Global Escape handler for non-modal panel modes
-  useEffect(() => {
-    if (!isVisible || preferences.panelMode === 'modal') return;
+    if (!isVisible) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -391,16 +247,16 @@ export function CountryPanelContainer() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRequestClose, isVisible, preferences.panelMode]);
+  }, [handleRequestClose, isVisible]);
 
   // Anchored Popover: position strictly OUTSIDE the selected country/region's bounding box
   const recalculatePopover = useCallback(() => {
-    if (preferences.panelMode !== 'popover' || !isVisible) {
+    if (!isPopover || !isVisible) {
       setPopoverCoords(null);
       return;
     }
 
-    const el = popoverRef.current;
+    const el = containerRef.current;
     const popoverWidth = el && el.offsetWidth > 0 ? el.offsetWidth : 390;
     const popoverHeight = el && el.offsetHeight > 0 ? el.offsetHeight : 480;
 
@@ -413,17 +269,17 @@ export function CountryPanelContainer() {
         viewportHeight: window.innerHeight,
       }),
     );
-  }, [anchorBounds, isVisible, preferences.panelMode]);
+  }, [anchorBounds, isPopover, isVisible]);
 
   useLayoutEffect(() => {
-    if (!dragPosition) {
+    if (isPopover && !dragPosition) {
       recalculatePopover();
     }
-  }, [dragPosition, recalculatePopover, selectedCountries]);
+  }, [dragPosition, isPopover, recalculatePopover, selectedCountries]);
 
   useEffect(() => {
-    if (preferences.panelMode !== 'popover' || !isVisible) return;
-    const el = popoverRef.current;
+    if (!isPopover || !isVisible) return;
+    const el = containerRef.current;
     const onResize = () => {
       if (!dragPosition) recalculatePopover();
     };
@@ -441,7 +297,7 @@ export function CountryPanelContainer() {
       window.removeEventListener('resize', onResize);
       observer?.disconnect();
     };
-  }, [dragPosition, isVisible, preferences.panelMode, recalculatePopover]);
+  }, [dragPosition, isPopover, isVisible, recalculatePopover]);
 
   const liveRegion = (
     <div className="visually-hidden" aria-live="polite">
@@ -451,108 +307,48 @@ export function CountryPanelContainer() {
 
   if (!isVisible) return liveRegion;
 
-  if (preferences.panelMode === 'modal') {
-    return (
-      <>
-        {liveRegion}
-        <dialog
-          ref={dialogRef}
-          className={`panel-modal ${isDragging ? 'is-dragging' : ''} ${
-            dragPosition ? 'is-dragged' : ''
-          }`}
-          style={
-            dragPosition
-              ? { left: `${dragPosition.left}px`, top: `${dragPosition.top}px`, margin: 0 }
-              : undefined
-          }
-          aria-labelledby={headingId}
-          {...({ closedby: panelDirty ? 'none' : 'any' } as Record<string, string>)}
-        >
-          <CountryPanelContent
-            countries={selectedCountries}
-            headingId={headingId}
-            headingLevel={1}
-            dragHandlers={dragHandlers}
-            dirtyPromptVisible={dirtyPromptVisible}
-            onDirtyChange={setPanelDirty}
-            onDismissDirtyPrompt={() => setDirtyPromptVisible(false)}
-            onRequestClose={handleRequestClose}
-            onForceClose={handleForceClose}
-          />
-        </dialog>
-      </>
-    );
-  }
-
-  if (preferences.panelMode === 'side-panel') {
-    return (
-      <>
-        {liveRegion}
-        <aside
-          ref={sideRef}
-          role="dialog"
-          aria-labelledby={headingId}
-          className={`panel-shell panel-side ${isDragging ? 'is-dragging' : ''} ${
-            dragPosition ? 'is-dragged' : ''
-          }`}
-          style={
-            dragPosition
-              ? {
-                  left: `${dragPosition.left}px`,
-                  top: `${dragPosition.top}px`,
-                  right: 'auto',
-                  bottom: 'auto',
-                  insetInlineEnd: 'auto',
-                  maxHeight: 'calc(100dvh - 32px)',
-                }
-              : undefined
-          }
-        >
-          <CountryPanelContent
-            countries={selectedCountries}
-            headingId={headingId}
-            headingLevel={2}
-            dragHandlers={dragHandlers}
-            dirtyPromptVisible={dirtyPromptVisible}
-            onDirtyChange={setPanelDirty}
-            onDismissDirtyPrompt={() => setDirtyPromptVisible(false)}
-            onRequestClose={handleRequestClose}
-            onForceClose={handleForceClose}
-          />
-        </aside>
-      </>
-    );
-  }
-
-  // Default Mode: Anchored Popover (positioned clear of selected country, freely draggable)
   const resolvedLeft = dragPosition?.left ?? popoverCoords?.left;
   const resolvedTop = dragPosition?.top ?? popoverCoords?.top;
 
+  const style = isPopover
+    ? resolvedLeft !== undefined && resolvedTop !== undefined
+      ? { left: `${resolvedLeft}px`, top: `${resolvedTop}px` }
+      : { left: '50%', top: '76px', transform: 'translateX(-50%)' }
+    : dragPosition
+      ? {
+          left: `${dragPosition.left}px`,
+          top: `${dragPosition.top}px`,
+          right: 'auto',
+          bottom: 'auto',
+          insetInlineEnd: 'auto',
+          maxHeight: 'calc(100dvh - 32px)',
+        }
+      : undefined;
+
+  // Single unified <aside> preserves all unsaved form state when switching Popover <-> Side Panel
   return (
     <>
       {liveRegion}
-      <div
-        ref={popoverRef}
+      <aside
+        ref={containerRef}
         role="dialog"
         aria-labelledby={headingId}
-        data-placement={popoverCoords?.placement ?? 'right'}
-        data-collapsed={isCollapsed ? 'true' : 'false'}
-        className={`panel-shell panel-popover ${isDragging ? 'is-dragging' : ''} ${
-          dragPosition ? 'is-dragged' : ''
-        } ${isCollapsed ? 'is-collapsed' : ''}`}
-        style={
-          resolvedLeft !== undefined && resolvedTop !== undefined
-            ? { left: `${resolvedLeft}px`, top: `${resolvedTop}px` }
-            : { left: '50%', top: '76px', transform: 'translateX(-50%)' }
-        }
+        data-placement={isPopover ? popoverCoords?.placement ?? 'right' : undefined}
+        data-collapsed={isPopover ? (isCollapsed ? 'true' : 'false') : undefined}
+        className={`panel-shell ${isPopover ? 'panel-popover' : 'panel-side'} ${
+          isDragging ? 'is-dragging' : ''
+        } ${dragPosition ? 'is-dragged' : ''} ${isPopover && isCollapsed ? 'is-collapsed' : ''}`}
+        style={style}
       >
         <CountryPanelContent
           countries={selectedCountries}
           headingId={headingId}
           headingLevel={2}
+          panelMode={preferences.panelMode}
+          onSwitchPanelMode={setPanelMode}
           dragHandlers={dragHandlers}
-          collapsible
-          isCollapsed={isCollapsed}
+          collapsible={isPopover}
+          isCollapsed={isPopover && isCollapsed}
           onToggleCollapse={() => setIsCollapsed((c) => !c)}
           dirtyPromptVisible={dirtyPromptVisible}
           onDirtyChange={setPanelDirty}
@@ -560,7 +356,7 @@ export function CountryPanelContainer() {
           onRequestClose={handleRequestClose}
           onForceClose={handleForceClose}
         />
-      </div>
+      </aside>
     </>
   );
 }

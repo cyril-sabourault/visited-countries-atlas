@@ -33,7 +33,7 @@ export interface AtlasRepository {
 }
 
 function isPanelMode(value: unknown): value is PanelMode {
-  return value === 'popover' || value === 'side-panel' || value === 'modal';
+  return value === 'popover' || value === 'side-panel';
 }
 
 function isMapProjectionMode(value: unknown): value is MapProjectionMode {

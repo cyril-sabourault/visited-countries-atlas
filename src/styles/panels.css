@@ -1,8 +1,7 @@
 /* ============================================================
    Country Panel Presentation Modes:
-   1. Side Panel (default)
-   2. Centered Modal (native <dialog> + @starting-style)
-   3. Anchored Popover (viewport-clamped near clicked country)
+   1. Anchored Popover (default)
+   2. Side Panel
    ============================================================ */
 
 .panel-shell {
@@ -44,83 +43,7 @@
   }
 }
 
-/* Mode 2: Centered Modal (Native <dialog> per Modern Web Guidance) */
-dialog.panel-modal {
-  padding: 0;
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-lg);
-  background-color: var(--color-surface);
-  color: var(--color-ink);
-  box-shadow: var(--shadow-panel);
-  width: min(480px, calc(100vw - 32px));
-  max-height: min(82dvh, 680px);
-  margin: auto;
-  overflow: hidden;
-  opacity: 0;
-  transition-property: opacity, transform, display, overlay;
-  transition-duration: 220ms;
-  transition-timing-function: var(--ease-out-quart);
-  transition-behavior: allow-discrete;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  dialog.panel-modal {
-    transform: scale(0.96) translateY(6px);
-  }
-}
-
-dialog.panel-modal[open] {
-  display: flex;
-  flex-direction: column;
-}
-
-dialog.panel-modal[open]:where(:not([data-closing])) {
-  opacity: 1;
-
-  @starting-style {
-    opacity: 0;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    transform: scale(1) translateY(0);
-
-    @starting-style {
-      transform: scale(0.96) translateY(6px);
-    }
-  }
-}
-
-dialog.panel-modal:modal {
-  overscroll-behavior: contain;
-}
-
-dialog.panel-modal::backdrop {
-  overflow: hidden;
-  overscroll-behavior: contain;
-  background-color: rgba(29, 36, 32, 0);
-  transition-property: background-color, display, overlay;
-  transition-duration: 220ms;
-  transition-timing-function: ease-out;
-  transition-behavior: allow-discrete;
-}
-
-dialog.panel-modal[open]:where(:not([data-closing]))::backdrop {
-  background-color: rgba(29, 36, 32, 0.28);
-  backdrop-filter: blur(2px);
-
-  @starting-style {
-    background-color: rgba(29, 36, 32, 0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  dialog.panel-modal,
-  dialog.panel-modal::backdrop {
-    transition-duration: 100ms;
-  }
-}
-
-/* Mode 3: Anchored Popover (default — positioned clear of selected country/region) */
+/* Mode 1: Anchored Popover (default — positioned clear of selected country/region) */
 .panel-popover {
   position: fixed;
   z-index: 36;
@@ -214,14 +137,8 @@ dialog.panel-modal[open]:where(:not([data-closing]))::backdrop {
   cursor: grabbing;
 }
 
-dialog.panel-modal.is-dragged {
-  inset: auto;
-  margin: 0;
-}
-
 .panel-side.is-dragging,
-.panel-popover.is-dragging,
-dialog.panel-modal.is-dragging {
+.panel-popover.is-dragging {
   box-shadow: 0 20px 44px rgba(29, 36, 32, 0.24), 0 4px 12px rgba(29, 36, 32, 0.1);
 }
 

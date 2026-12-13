@@ -15,7 +15,7 @@ import {
   partialDateToDraft,
   validateDateRange,
 } from '../domain/date';
-import type { PartialDateDraft, TripRecord, TripStopover } from '../domain/types';
+import type { PanelMode, PartialDateDraft, TripRecord, TripStopover } from '../domain/types';
 import { getNormalizedCountries, type ProjectedCountry } from '../map/worldData';
 import { useAtlas } from '../state/AtlasContext';
 import { tokenizeTextWithLinks } from '../utils/linkify';
@@ -33,6 +33,8 @@ interface CountryPanelContentProps {
   countries: ProjectedCountry[];
   headingId: string;
   headingLevel?: 1 | 2;
+  panelMode: PanelMode;
+  onSwitchPanelMode: (mode: PanelMode) => void;
   dragHandlers?: PanelDragHandlers;
   collapsible?: boolean;
   isCollapsed?: boolean;
@@ -109,6 +111,8 @@ export function CountryPanelContent({
   countries,
   headingId,
   headingLevel = 2,
+  panelMode,
+  onSwitchPanelMode,
   dragHandlers,
   collapsible = false,
   isCollapsed = false,
@@ -122,7 +126,6 @@ export function CountryPanelContent({
   const {
     worldMap,
     tripsByCountry,
-    preferences,
     routeColorByTripId,
     addTrip,
     updateTrip,
@@ -603,6 +606,34 @@ export function CountryPanelContent({
         </div>
 
         <div className="panel-header-actions">
+          {panelMode === 'popover' ? (
+            <button
+              type="button"
+              className="btn-icon"
+              aria-label="Dock as side panel"
+              title="Dock as side panel"
+              onClick={() => onSwitchPanelMode('side-panel')}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <path d="M15 4v16" />
+              </svg>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-icon"
+              aria-label="Switch to anchored popover"
+              title="Switch to anchored popover"
+              onClick={() => onSwitchPanelMode('popover')}
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                <rect x="3" y="3" width="14" height="11" rx="2" />
+                <circle cx="18.5" cy="18.5" r="2.2" fill="currentColor" stroke="none" />
+              </svg>
+            </button>
+          )}
+
           {collapsible && onToggleCollapse && (
             <button
               type="button"
@@ -780,9 +811,7 @@ export function CountryPanelContent({
               {pickerOpen && (
                 <div className="inline-country-picker">
                   <p className="picker-map-hint">
-                    {preferences.panelMode === 'modal'
-                      ? 'Search below (switch to Popover or Side Panel in Settings to click countries directly on the map).'
-                      : 'Click any country directly on the map, or search below:'}
+                    Click any country directly on the map, or search below:
                   </p>
                   <input
                     type="search"
@@ -951,7 +980,7 @@ export function CountryPanelContent({
                       </li>
                     ))}
 
-                    {trimmedStopQuery && !hasExactCityMatch && preferences.panelMode !== 'modal' && (
+                    {trimmedStopQuery && !hasExactCityMatch && (
                       <li>
                         <button
                           type="button"

@@ -240,7 +240,7 @@ describe('World Atlas Phase 1 E2E flows', () => {
     expect(monthHeadings).toEqual(['October', 'March', 'June']);
   });
 
-  it('supports Settings panel modes (Popover, Side Panel, Modal) and Show Antarctica toggle', async () => {
+  it('supports Settings panel modes (Popover & Side Panel, without Centered Modal), header mode switch icons preserving edits, and Show Antarctica toggle', async () => {
     const user = userEvent.setup();
     const repo = createLocalStorageRepository(createMemoryStorage());
 
@@ -251,19 +251,26 @@ describe('World Atlas Phase 1 E2E flows', () => {
     await user.click(screen.getByRole('button', { name: 'Settings' }));
     const settings = screen.getByRole('dialog', { name: 'Settings' });
 
+    // Centered Modal style is removed
+    expect(within(settings).queryByLabelText(/Centered Modal/i)).not.toBeInTheDocument();
+
     await user.click(within(settings).getByLabelText(/Show Antarctica/i));
     expect(container.querySelector('path[data-country-code="ATA"]')).not.toBeNull();
-
-    await user.click(within(settings).getByLabelText(/Side Panel/i));
     await user.click(within(settings).getByRole('button', { name: 'Close Settings' }));
 
+    // Open Brazil in default Anchored Popover, type a note, and dock as Side Panel via header icon
     await user.click(container.querySelector('path[data-country-code="BRA"]')!);
-    expect(container.querySelector('.panel-side')).not.toBeNull();
+    expect(container.querySelector('.panel-popover')).not.toBeNull();
+    await user.type(screen.getByLabelText(/Memories, notes/i), 'Rio carnival');
 
-    await user.click(screen.getByRole('button', { name: 'Settings' }));
-    const reopenedSettings = screen.getByRole('dialog', { name: 'Settings' });
-    await user.click(within(reopenedSettings).getByLabelText(/Centered Modal/i));
-    expect(container.querySelector('dialog.panel-modal')).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Dock as side panel' }));
+    expect(container.querySelector('.panel-side')).not.toBeNull();
+    expect(screen.getByLabelText(/Memories, notes/i)).toHaveValue('Rio carnival');
+
+    // Switch back to Anchored Popover via Side Panel header icon
+    await user.click(screen.getByRole('button', { name: 'Switch to anchored popover' }));
+    expect(container.querySelector('.panel-popover')).not.toBeNull();
+    expect(screen.getByLabelText(/Memories, notes/i)).toHaveValue('Rio carnival');
   });
 
   it('supports multi-country trips via Cmd/Ctrl+Click (Corsica, Sardinia, Sicily)', async () => {

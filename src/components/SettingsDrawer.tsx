@@ -30,11 +30,6 @@ const PANEL_MODES: { value: PanelMode; label: string; description: string }[] = 
     label: 'Side Panel',
     description: 'Slides in on the right while keeping the world map visible beside your notes.',
   },
-  {
-    value: 'modal',
-    label: 'Centered Modal',
-    description: 'Opens a focused dialog over a softly dimmed backdrop (Esc or click outside to close).',
-  },
 ];
 
 type PendingDataAction =
