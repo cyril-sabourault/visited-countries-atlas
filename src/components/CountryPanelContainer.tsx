@@ -82,6 +82,7 @@ export function CountryPanelContainer() {
     preferences,
     anchorBounds,
     panelDirty,
+    popoverDismissRequest,
     setPanelDirty,
     closeCountryPanel,
   } = useAtlas();
@@ -94,6 +95,7 @@ export function CountryPanelContainer() {
   const [popoverCoords, setPopoverCoords] = useState<PopoverCoordinates | null>(null);
   const [dragPosition, setDragPosition] = useState<{ left: number; top: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(false);
   const [dragAnnouncement, setDragAnnouncement] = useState('');
 
   const dragSessionRef = useRef<{
@@ -115,10 +117,11 @@ export function CountryPanelContainer() {
     return popoverRef.current;
   }, [preferences.panelMode]);
 
-  // Reset manual drag position when switching country, closing panel, or changing panel mode
+  // Reset manual drag position & collapsed state when switching country, closing panel, or changing mode
   useEffect(() => {
     setDragPosition(null);
     setIsDragging(false);
+    setIsCollapsed(false);
     dragSessionRef.current = null;
   }, [isVisible, preferences.panelMode, selectionKey]);
 
@@ -294,6 +297,16 @@ export function CountryPanelContainer() {
       closeCountryPanel();
     }
   }, [closeCountryPanel, preferences.panelMode, setPanelDirty]);
+
+  const lastHandledDismissRef = useRef(popoverDismissRequest);
+
+  useEffect(() => {
+    if (popoverDismissRequest === lastHandledDismissRef.current) return;
+    lastHandledDismissRef.current = popoverDismissRequest;
+    if (isVisible && preferences.panelMode === 'popover') {
+      handleRequestClose();
+    }
+  }, [handleRequestClose, isVisible, popoverDismissRequest, preferences.panelMode]);
 
   // Centered Modal: Native <dialog> lifecycle, Escape interception, and Safari light-dismiss fallback
   useEffect(() => {
@@ -523,9 +536,10 @@ export function CountryPanelContainer() {
         role="dialog"
         aria-labelledby={headingId}
         data-placement={popoverCoords?.placement ?? 'right'}
+        data-collapsed={isCollapsed ? 'true' : 'false'}
         className={`panel-shell panel-popover ${isDragging ? 'is-dragging' : ''} ${
           dragPosition ? 'is-dragged' : ''
-        }`}
+        } ${isCollapsed ? 'is-collapsed' : ''}`}
         style={
           resolvedLeft !== undefined && resolvedTop !== undefined
             ? { left: `${resolvedLeft}px`, top: `${resolvedTop}px` }
@@ -537,6 +551,9 @@ export function CountryPanelContainer() {
           headingId={headingId}
           headingLevel={2}
           dragHandlers={dragHandlers}
+          collapsible
+          isCollapsed={isCollapsed}
+          onToggleCollapse={() => setIsCollapsed((c) => !c)}
           dirtyPromptVisible={dirtyPromptVisible}
           onDirtyChange={setPanelDirty}
           onDismissDirtyPrompt={() => setDirtyPromptVisible(false)}

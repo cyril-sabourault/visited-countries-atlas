@@ -9,7 +9,7 @@ const PANEL_MODES: { value: PanelMode; label: string; description: string }[] = 
     value: 'popover',
     label: 'Anchored Popover',
     description:
-      'Default — positions itself beside the selected country without covering it, and hides automatically if you move the map.',
+      'Default — positions itself beside the selected country without covering it, and can be dragged or collapsed while you explore the map.',
   },
   {
     value: 'side-panel',

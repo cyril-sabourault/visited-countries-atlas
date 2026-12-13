@@ -364,4 +364,71 @@ describe('World Atlas Phase 1 E2E flows', () => {
     expect(within(drawer).getByText('2025')).toBeInTheDocument();
     expect(within(drawer).getByRole('heading', { name: 'Date not set' })).toBeInTheDocument();
   });
+
+  it('collapses and expands the Anchored Popover via the header chevron while preserving form input', async () => {
+    const user = userEvent.setup();
+    const repo = createLocalStorageRepository(createMemoryStorage());
+
+    const { container } = render(<App repository={repo} />);
+
+    await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+    const popover = container.querySelector('.panel-popover') as HTMLElement;
+    const notesInput = within(popover).getByLabelText(/Memories, notes/i);
+    await user.type(notesInput, 'Paris cafes');
+
+    const collapseBtn = within(popover).getByRole('button', { name: 'Collapse France panel' });
+    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
+    await user.click(collapseBtn);
+
+    expect(popover.getAttribute('data-collapsed')).toBe('true');
+    expect(popover.querySelector('.trip-form-shell')).toHaveAttribute('hidden');
+
+    const expandBtn = within(popover).getByRole('button', { name: 'Expand France panel' });
+    expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
+    await user.click(expandBtn);
+
+    expect(popover.getAttribute('data-collapsed')).toBe('false');
+    expect(within(popover).getByLabelText(/Memories, notes/i)).toHaveValue('Paris cafes');
+  });
+
+  it('closes Anchored Popover on single ocean click (guarding dirty edits), switches on another country click, and stays open on pan/zoom', async () => {
+    const user = userEvent.setup();
+    const repo = createLocalStorageRepository(createMemoryStorage());
+
+    const { container } = render(<App repository={repo} />);
+    const svg = container.querySelector('svg.map-svg')!;
+    const sphere = container.querySelector('path.map-sphere')!;
+
+    // Open popover for France
+    await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+    expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+
+    // Clicking zoom button (HUD) keeps popover open
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+
+    // Dragging (panning > 5px) over ocean keeps popover open
+    fireEvent(svg, new MouseEvent('pointerdown', { bubbles: true, clientX: 50, clientY: 50 }));
+    fireEvent(sphere, new MouseEvent('click', { bubbles: true, clientX: 120, clientY: 90 }));
+    expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+
+    // Clicking another country switches popover to Spain
+    await user.click(container.querySelector('path[data-country-code="ESP"]')!);
+    expect(screen.getByRole('dialog', { name: 'Spain' })).toBeInTheDocument();
+
+    // Single click on empty ocean closes clean popover
+    fireEvent(svg, new MouseEvent('pointerdown', { bubbles: true, clientX: 50, clientY: 50 }));
+    fireEvent(sphere, new MouseEvent('click', { bubbles: true, clientX: 51, clientY: 50 }));
+    expect(screen.queryByRole('dialog', { name: 'Spain' })).not.toBeInTheDocument();
+
+    // Re-open, type unsaved notes, single click ocean -> shows Unsaved changes guard instead of closing
+    await user.click(container.querySelector('path[data-country-code="ESP"]')!);
+    const spainPanel = screen.getByRole('dialog', { name: 'Spain' });
+    await user.type(within(spainPanel).getByLabelText(/Memories, notes/i), 'Unsaved draft');
+
+    fireEvent(svg, new MouseEvent('pointerdown', { bubbles: true, clientX: 50, clientY: 50 }));
+    fireEvent(sphere, new MouseEvent('click', { bubbles: true, clientX: 50, clientY: 50 }));
+    expect(screen.getByRole('dialog', { name: 'Spain' })).toBeInTheDocument();
+    expect(within(spainPanel).getByText('Unsaved changes')).toBeInTheDocument();
+  });
 });

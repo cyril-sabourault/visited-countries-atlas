@@ -34,6 +34,9 @@ interface CountryPanelContentProps {
   headingId: string;
   headingLevel?: 1 | 2;
   dragHandlers?: PanelDragHandlers;
+  collapsible?: boolean;
+  isCollapsed?: boolean;
+  onToggleCollapse?: () => void;
   dirtyPromptVisible: boolean;
   onDirtyChange: (dirty: boolean) => void;
   onDismissDirtyPrompt: () => void;
@@ -107,6 +110,9 @@ export function CountryPanelContent({
   headingId,
   headingLevel = 2,
   dragHandlers,
+  collapsible = false,
+  isCollapsed = false,
+  onToggleCollapse,
   dirtyPromptVisible,
   onDirtyChange,
   onDismissDirtyPrompt,
@@ -572,7 +578,7 @@ export function CountryPanelContent({
       <header
         className={`panel-header ${dragHandlers ? 'is-draggable' : ''} ${
           dragHandlers?.isDragging ? 'is-dragging' : ''
-        }`}
+        } ${isCollapsed ? 'is-collapsed' : ''}`}
         onPointerDown={dragHandlers?.onPointerDown}
         onLostPointerCapture={dragHandlers?.onLostPointerCapture}
       >
@@ -596,20 +602,48 @@ export function CountryPanelContent({
           </HeadingTag>
         </div>
 
-        <button
-          type="button"
-          className="btn-icon"
-          aria-label={`Close ${headerTitle} panel`}
-          onClick={onRequestClose}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" />
-          </svg>
-        </button>
+        <div className="panel-header-actions">
+          {collapsible && onToggleCollapse && (
+            <button
+              type="button"
+              className="btn-icon"
+              aria-expanded={!isCollapsed}
+              aria-label={
+                isCollapsed ? `Expand ${headerTitle} panel` : `Collapse ${headerTitle} panel`
+              }
+              title={isCollapsed ? 'Expand panel' : 'Collapse panel'}
+              onClick={onToggleCollapse}
+            >
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                aria-hidden="true"
+                className={`panel-chevron-icon ${isCollapsed ? 'is-collapsed' : ''}`}
+              >
+                <path d="M6 15l6-6 6 6" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="btn-icon"
+            aria-label={`Close ${headerTitle} panel`}
+            onClick={onRequestClose}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
       </header>
 
       {mode === 'memory' && isVisited ? (
-        <div className="panel-body">
+        <div className="panel-body" hidden={isCollapsed}>
           <div className="memory-toolbar">
             <span className="memory-count">
               {trips.length} {trips.length === 1 ? 'trip recorded' : 'trips recorded'}
@@ -698,7 +732,7 @@ export function CountryPanelContent({
           </ul>
         </div>
       ) : (
-        <form className="trip-form-shell" onSubmit={handleSubmit} noValidate>
+        <form className="trip-form-shell" hidden={isCollapsed} onSubmit={handleSubmit} noValidate>
           <div className="trip-form-scroll">
             {/* Destinations in this trip (supports clicking directly on map OR searching!) */}
             <div className="trip-countries-section">

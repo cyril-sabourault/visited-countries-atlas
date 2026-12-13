@@ -68,6 +68,7 @@ interface AtlasContextValue {
   settingsOpen: boolean;
   storageWarning: string | null;
   focusRequest: FocusRequest | null;
+  popoverDismissRequest: number;
   mapPickMode: MapPickMode | null;
   activeRoutes: RenderedRoute[];
   routeColorByTripId: Map<string, string>;
@@ -82,6 +83,7 @@ interface AtlasContextValue {
   setMapPickMode: (mode: MapPickMode | null) => void;
   setDraftRoutePreview: (draft: DraftRoutePreview | null) => void;
   closeCountryPanel: () => void;
+  requestDismissPopover: () => void;
   dismissPanelOnMapMove: () => void;
   addTrip: (input: TripInput) => TripRecord;
   updateTrip: (tripId: string, patch: TripInput) => void;
@@ -145,6 +147,7 @@ export function AtlasProvider({
   const [allTripsOpen, setAllTripsOpenState] = useState(false);
   const [settingsOpen, setSettingsOpenState] = useState(false);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
+  const [popoverDismissRequest, setPopoverDismissRequest] = useState(0);
   const [mapPickMode, setMapPickMode] = useState<MapPickMode | null>(null);
   const [draftRoutePreview, setDraftRoutePreview] = useState<DraftRoutePreview | null>(null);
 
@@ -358,9 +361,14 @@ export function AtlasProvider({
     setAnchorBounds(null);
   }, []);
 
+  const requestDismissPopover = useCallback(() => {
+    if (!panelOpen || preferences.panelMode !== 'popover' || mapPickMode !== null) return;
+    setPopoverDismissRequest((n) => n + 1);
+  }, [mapPickMode, panelOpen, preferences.panelMode]);
+
   const dismissPanelOnMapMove = useCallback(() => {
     if (!panelOpen || panelDirty || mapPickMode !== null) return;
-    if (preferences.panelMode === 'popover' || preferences.panelMode === 'side-panel') {
+    if (preferences.panelMode === 'side-panel') {
       setPanelOpen(false);
       if (!multiSelectActive) {
         setSelectedCountryCodes([]);
@@ -525,6 +533,7 @@ export function AtlasProvider({
       settingsOpen,
       storageWarning,
       focusRequest,
+      popoverDismissRequest,
       mapPickMode,
       activeRoutes,
       routeColorByTripId,
@@ -539,6 +548,7 @@ export function AtlasProvider({
       setMapPickMode,
       setDraftRoutePreview,
       closeCountryPanel,
+      requestDismissPopover,
       dismissPanelOnMapMove,
       addTrip,
       updateTrip,
@@ -568,6 +578,7 @@ export function AtlasProvider({
       settingsOpen,
       storageWarning,
       focusRequest,
+      popoverDismissRequest,
       mapPickMode,
       activeRoutes,
       routeColorByTripId,
@@ -579,6 +590,7 @@ export function AtlasProvider({
       clearMultiSelect,
       updateAnchorBounds,
       closeCountryPanel,
+      requestDismissPopover,
       dismissPanelOnMapMove,
       addTrip,
       updateTrip,

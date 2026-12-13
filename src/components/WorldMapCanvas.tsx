@@ -46,6 +46,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     toggleCountryInMultiSelect,
     startMultiSelect,
     updateAnchorBounds,
+    requestDismissPopover,
     dismissPanelOnMapMove,
   } = useAtlas();
 
@@ -54,6 +55,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const transformRef = useRef<ZoomTransform>(DEFAULT_TRANSFORM);
   const zoomStartTransformRef = useRef<ZoomTransform>(DEFAULT_TRANSFORM);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const svgPointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+  const didPanDuringGestureRef = useRef(false);
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
   const animationFrameRef = useRef<number | null>(null);
@@ -218,6 +221,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         if (event.sourceEvent) {
           cancelTransformAnimation();
           zoomStartTransformRef.current = transformRef.current;
+          didPanDuringGestureRef.current = false;
           setIsPanning(true);
           setHoverPill(null);
         }
@@ -234,6 +238,9 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
             Math.abs(next.y - start.y) > 3 ||
             Math.abs(next.k - start.k) > 0.005;
           if (moved) {
+            if (event.sourceEvent.type !== 'wheel') {
+              didPanDuringGestureRef.current = true;
+            }
             cancelLongPress();
             dismissOnMoveRef.current();
           }
@@ -375,6 +382,24 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       .scale(desiredK);
     applyTransform(next, true);
   }, [applyTransform, focusRequest, worldMap]);
+
+  const handleSvgPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
+    svgPointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+    didPanDuringGestureRef.current = false;
+  };
+
+  const handleSvgClick = (e: ReactMouseEvent<SVGSVGElement>) => {
+    if (didPanDuringGestureRef.current) {
+      didPanDuringGestureRef.current = false;
+      return;
+    }
+    const down = svgPointerDownPosRef.current;
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) {
+      return;
+    }
+    // Country paths call stopPropagation(), so clicks reaching the SVG are on empty ocean/background
+    requestDismissPopover();
+  };
 
   const handlePointerDown = (
     e: ReactPointerEvent<SVGPathElement>,
@@ -530,6 +555,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         preserveAspectRatio="xMidYMid meet"
         role="img"
         aria-label="Interactive flat 2D world atlas of visited countries"
+        onPointerDown={handleSvgPointerDown}
+        onClick={handleSvgClick}
       >
         <defs>
           <filter id="country-lift-shadow" x="-18%" y="-18%" width="136%" height="145%">

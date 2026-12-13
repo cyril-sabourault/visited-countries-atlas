@@ -225,6 +225,36 @@ dialog.panel-modal.is-dragging {
   box-shadow: 0 20px 44px rgba(29, 36, 32, 0.24), 0 4px 12px rgba(29, 36, 32, 0.1);
 }
 
+.panel-header.is-collapsed {
+  border-bottom-color: transparent;
+}
+
+.panel-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex-shrink: 0;
+}
+
+.panel-chevron-icon {
+  transition: transform var(--duration-fast) var(--ease-out-quart);
+}
+
+.panel-chevron-icon.is-collapsed {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-chevron-icon {
+    transition: none;
+  }
+}
+
+.panel-body[hidden],
+.trip-form-shell[hidden] {
+  display: none;
+}
+
 /* Shared Panel Header & Body */
 .panel-header {
   display: flex;
