@@ -36,7 +36,7 @@ function isPanelMode(value: unknown): value is PanelMode {
   return value === 'popover' || value === 'side-panel';
 }
 
-function isMapProjectionMode(value: unknown): value is MapProjectionMode {
+export function isMapProjectionMode(value: unknown): value is MapProjectionMode {
   return value === 'flat' || value === 'globe';
 }
 
@@ -100,7 +100,7 @@ function sanitizeStopovers(raw: unknown): TripStopover[] | undefined {
   return result.length > 0 ? result : undefined;
 }
 
-function sanitizeTripRecord(raw: unknown): TripRecord | null {
+export function sanitizeTripRecord(raw: unknown): TripRecord | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
 

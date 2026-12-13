@@ -289,6 +289,27 @@
   padding: 0;
 }
 
+.hud-signin-btn {
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.hud-signin-btn:hover {
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent-hover);
+}
+
+.hud-avatar-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.hud-avatar-btn[aria-expanded='true'] .user-avatar {
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+
 .hud-divider {
   width: 1px;
   height: 18px;

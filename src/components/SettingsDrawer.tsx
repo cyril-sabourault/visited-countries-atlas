@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { createMockTrips } from '../data/mockTrips';
-import type { MapProjectionMode, PanelMode, TripRecord } from '../domain/types';
+import type { MapProjectionMode, PanelMode, SyncStatus, TripRecord } from '../domain/types';
 import { useAtlas } from '../state/AtlasContext';
 import { parseAtlasImport, serializeAtlasExport } from '../storage/atlasStorage';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { UserAvatar } from './UserAvatar';
 
 const PROJECTION_MODES: { value: MapProjectionMode; label: string; description: string }[] = [
   {
@@ -36,6 +37,7 @@ type PendingDataAction =
   | { type: 'load-mock' }
   | { type: 'clear-all' }
   | { type: 'import-json'; trips: TripRecord[] }
+  | { type: 'delete-account' }
   | null;
 
 function readFileAsText(file: File): Promise<string> {
@@ -50,12 +52,36 @@ function readFileAsText(file: File): Promise<string> {
   });
 }
 
+function getSyncStatusMeta(status: SyncStatus): { label: string; tone: string } {
+  switch (status) {
+    case 'synced':
+      return { label: 'Synced', tone: 'synced' };
+    case 'syncing':
+      return { label: 'Syncing…', tone: 'syncing' };
+    case 'offline':
+      return { label: 'Offline — changes saved locally', tone: 'offline' };
+    case 'error':
+      return { label: 'Sync issue', tone: 'error' };
+    default:
+      return { label: 'Local only', tone: 'local' };
+  }
+}
+
 export function SettingsDrawer() {
   const {
     settingsOpen,
     setSettingsOpen,
     preferences,
     trips,
+    authAvailable,
+    authLoading,
+    user,
+    syncStatus,
+    authError,
+    signInWithGoogle,
+    signOut,
+    deleteAccount,
+    dismissAuthError,
     setShowAntarctica,
     setMapProjection,
     setPanelMode,
@@ -69,11 +95,13 @@ export function SettingsDrawer() {
   const [pendingAction, setPendingAction] = useState<PendingDataAction>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [dataMessage, setDataMessage] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [accountMessage, setAccountMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!settingsOpen) {
       setStatusMessage(null);
       setDataMessage(null);
+      setAccountMessage(null);
       setPendingAction(null);
       return;
     }
@@ -87,6 +115,9 @@ export function SettingsDrawer() {
   }, [pendingAction, setSettingsOpen, settingsOpen]);
 
   if (!settingsOpen) return null;
+
+  const storageTargetLabel = user ? 'your account' : 'this browser';
+  const syncMeta = getSyncStatusMeta(syncStatus);
 
   const applyMockTrips = () => {
     const mock = createMockTrips();
@@ -161,36 +192,53 @@ export function SettingsDrawer() {
     if (!pendingAction) return;
     if (pendingAction.type === 'load-mock') {
       applyMockTrips();
+      setPendingAction(null);
     } else if (pendingAction.type === 'clear-all') {
       replaceAllTrips([]);
-      setStatusMessage('Cleared all trips from this browser.');
+      setStatusMessage(`Cleared all trips from ${storageTargetLabel}.`);
       setDataMessage(null);
+      setPendingAction(null);
     } else if (pendingAction.type === 'import-json') {
       applyImportedTrips(pendingAction.trips);
+      setPendingAction(null);
+    } else if (pendingAction.type === 'delete-account') {
+      setPendingAction(null);
+      void deleteAccount().then((deleted) => {
+        if (deleted) {
+          setAccountMessage('Your account and cloud data have been permanently deleted.');
+        }
+      });
     }
-    setPendingAction(null);
   };
 
-  const confirmTitle =
-    pendingAction?.type === 'clear-all' ? 'Clear all trips?' : 'Replace current trips?';
+  const confirmTitle = (() => {
+    if (pendingAction?.type === 'delete-account') return 'Delete account & cloud data?';
+    if (pendingAction?.type === 'clear-all') return 'Clear all trips?';
+    return 'Replace current trips?';
+  })();
 
   const confirmDescription = (() => {
     if (!pendingAction) return '';
+    if (pendingAction.type === 'delete-account') {
+      return `Permanently delete your account (${user?.email || 'Google account'}) and all ${trips.length} synced ${
+        trips.length === 1 ? 'trip' : 'trips'
+      } from the cloud? This action cannot be undone.`;
+    }
     if (pendingAction.type === 'load-mock') {
       return `Loading sample trips will replace your ${trips.length} existing ${
         trips.length === 1 ? 'trip' : 'trips'
-      } in this browser.`;
+      } in ${storageTargetLabel}.`;
     }
     if (pendingAction.type === 'import-json') {
       return `Importing ${pendingAction.trips.length} ${
         pendingAction.trips.length === 1 ? 'trip' : 'trips'
       } will replace your ${trips.length} existing ${
         trips.length === 1 ? 'trip' : 'trips'
-      } in this browser.`;
+      } in ${storageTargetLabel}.`;
     }
     return `Remove all ${trips.length} saved ${
       trips.length === 1 ? 'trip' : 'trips'
-    } from this browser? This action cannot be undone.`;
+    } from ${storageTargetLabel}? This action cannot be undone.`;
   })();
 
   return (
@@ -222,10 +270,120 @@ export function SettingsDrawer() {
         </header>
 
         <div className="panel-body">
+          {authAvailable && (
+            <section className="settings-section" aria-labelledby="settings-account">
+              <h3 id="settings-account" className="settings-section-title">
+                Account
+              </h3>
+
+              {user ? (
+                <div className="settings-account-card">
+                  <div className="settings-account-identity">
+                    <UserAvatar user={user} size="md" />
+                    <div className="settings-account-text">
+                      <div className="settings-account-name">
+                        {user.displayName || 'Google Account'}
+                      </div>
+                      {user.email && (
+                        <div className="settings-account-email">{user.email}</div>
+                      )}
+                      <span
+                        className={`settings-sync-badge is-${syncMeta.tone}`}
+                        role="status"
+                        aria-live="polite"
+                      >
+                        <span className="settings-sync-dot" aria-hidden="true" />
+                        {syncMeta.label}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="settings-account-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={authLoading}
+                      onClick={() => void signOut()}
+                    >
+                      Sign out
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger-ghost"
+                      disabled={authLoading}
+                      onClick={() => setPendingAction({ type: 'delete-account' })}
+                    >
+                      Delete account
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="settings-account-card">
+                  <p className="settings-note" style={{ marginTop: 0, marginBottom: '0.75rem' }}>
+                    Sign in with Google to back up your visited countries, memories, and map display
+                    settings across devices. You can keep using the atlas without an account anytime.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-primary settings-google-btn"
+                    disabled={authLoading}
+                    onClick={() => {
+                      setAccountMessage(null);
+                      void signInWithGoogle();
+                    }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="currentColor"
+                        d="M21.35 11.1h-9.18v2.98h5.27c-.23 1.37-1.5 4.02-5.27 4.02-3.17 0-5.76-2.62-5.76-5.85s2.59-5.85 5.76-5.85c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 3.88 14.69 3 12.17 3 7.1 3 3 7.1 3 12.25s4.1 9.25 9.17 9.25c5.29 0 8.8-3.72 8.8-8.96 0-.6-.06-1.06-.15-1.44z"
+                      />
+                    </svg>
+                    {authLoading ? 'Signing in…' : 'Sign in with Google'}
+                  </button>
+                </div>
+              )}
+
+              {authError && (
+                <div className="settings-auth-alert" role="alert">
+                  <span>{authError}</span>
+                  <button
+                    type="button"
+                    className="btn-icon"
+                    style={{ width: 24, height: 24, color: 'inherit' }}
+                    aria-label="Dismiss account error"
+                    onClick={dismissAuthError}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                      <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" />
+                    </svg>
+                  </button>
+                </div>
+              )}
+
+              {accountMessage && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="settings-note"
+                  style={{ color: 'var(--color-accent)', fontWeight: 500 }}
+                >
+                  {accountMessage}
+                </p>
+              )}
+            </section>
+          )}
+
           <section className="settings-section" aria-labelledby="settings-map-display">
-            <h3 id="settings-map-display" className="settings-section-title">
-              Map Display
-            </h3>
+            <div className="settings-section-heading-row">
+              <h3 id="settings-map-display" className="settings-section-title">
+                Map Display
+              </h3>
+              {authAvailable && (
+                <span className={`settings-scope-pill ${user ? 'is-synced' : ''}`}>
+                  {user ? 'Synced to account' : 'Syncs when signed in'}
+                </span>
+              )}
+            </div>
 
             <fieldset className="settings-radio-group" style={{ marginBottom: '0.75rem' }}>
               <legend className="visually-hidden">Choose map projection</legend>
@@ -271,9 +429,14 @@ export function SettingsDrawer() {
           </section>
 
           <section className="settings-section" aria-labelledby="settings-panel-mode">
-            <h3 id="settings-panel-mode" className="settings-section-title">
-              Trip Form Panel Style
-            </h3>
+            <div className="settings-section-heading-row">
+              <h3 id="settings-panel-mode" className="settings-section-title">
+                Trip Form Panel Style
+              </h3>
+              {authAvailable && (
+                <span className="settings-scope-pill">This device only</span>
+              )}
+            </div>
 
             <fieldset className="settings-radio-group">
               <legend className="visually-hidden">Choose trip form panel presentation style</legend>
@@ -300,8 +463,9 @@ export function SettingsDrawer() {
               Data Storage &amp; Backup
             </h3>
             <p className="settings-note" style={{ marginTop: 0, marginBottom: '0.75rem' }}>
-              Your visited countries, trip dates, stopover routes, and memories are saved locally in
-              this browser. Export a JSON backup anytime or import one on another device.
+              {user
+                ? 'Your visited countries, trip dates, stopover routes, and memories are synced automatically to your Google account with offline support. You can also export or import a JSON backup anytime.'
+                : 'Your visited countries, trip dates, stopover routes, and memories are saved locally in this browser. Export a JSON backup anytime or sign in to sync across devices.'}
             </p>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>

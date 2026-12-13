@@ -4,12 +4,15 @@ import { CountryPanelContainer } from './components/CountryPanelContainer';
 import { MinimalCornerHUD } from './components/MinimalCornerHUD';
 import { MultiSelectBar } from './components/MultiSelectBar';
 import { SettingsDrawer } from './components/SettingsDrawer';
+import { SyncConflictModal } from './components/SyncConflictModal';
 import { WorldMapCanvas, type WorldMapHandle } from './components/WorldMapCanvas';
 import { AtlasProvider } from './state/AtlasContext';
 import type { AtlasRepository } from './storage/atlasStorage';
+import type { CloudSyncAdapter } from './storage/cloudSync';
 
 interface AppProps {
   repository?: AtlasRepository;
+  cloudSync?: CloudSyncAdapter;
 }
 
 function AtlasShell() {
@@ -27,13 +30,14 @@ function AtlasShell() {
       <SettingsDrawer />
       <MultiSelectBar />
       <CountryPanelContainer />
+      <SyncConflictModal />
     </main>
   );
 }
 
-export function App({ repository }: AppProps) {
+export function App({ repository, cloudSync }: AppProps) {
   return (
-    <AtlasProvider repository={repository}>
+    <AtlasProvider repository={repository} cloudSync={cloudSync}>
       <AtlasShell />
     </AtlasProvider>
   );

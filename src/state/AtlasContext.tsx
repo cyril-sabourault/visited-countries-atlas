@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -9,17 +10,24 @@ import {
 } from 'react';
 import { compareTripsChronologically } from '../domain/date';
 import { getRouteColor } from '../domain/routePalette';
+import { classifySignInSync, mergeTrips } from '../domain/tripMerge';
 import type {
   AtlasPreferences,
   AtlasStorageV1,
+  AuthUser,
+  ConflictResolutionStrategy,
   MapProjectionMode,
   PanelMode,
+  PendingSyncConflict,
+  SyncedAtlasPreferences,
+  SyncStatus,
   TripInput,
   TripRecord,
   TripStopover,
 } from '../domain/types';
 import { getProjectedWorldMap, type ProjectedCountry, type ProjectedWorldMap } from '../map/worldData';
 import { defaultAtlasRepository, type AtlasRepository } from '../storage/atlasStorage';
+import { defaultCloudSyncAdapter, type CloudSyncAdapter } from '../storage/cloudSync';
 import type { AnchorBounds } from '../utils/popoverPosition';
 
 export interface FocusRequest {
@@ -73,6 +81,20 @@ interface AtlasContextValue {
   mapPickMode: MapPickMode | null;
   activeRoutes: RenderedRoute[];
   routeColorByTripId: Map<string, string>;
+  // Auth & Cloud Sync (Phase 2)
+  authAvailable: boolean;
+  authLoading: boolean;
+  user: AuthUser | null;
+  syncStatus: SyncStatus;
+  authError: string | null;
+  pendingConflict: PendingSyncConflict | null;
+  signInWithGoogle: () => Promise<void>;
+  resolveSyncConflict: (strategy: ConflictResolutionStrategy) => Promise<void>;
+  cancelSyncConflict: () => Promise<void>;
+  signOut: () => Promise<void>;
+  deleteAccount: () => Promise<boolean>;
+  dismissAuthError: () => void;
+  // Map & Trip Actions
   selectCountry: (countryCode: string, anchor?: AnchorBounds | null, shouldFocusMap?: boolean) => void;
   selectCountriesAndFocus: (countryCodes: string[]) => void;
   toggleCountryInMultiSelect: (countryCode: string) => void;
@@ -121,11 +143,13 @@ function dedupeCodes(codes: string[]): string[] {
 
 interface AtlasProviderProps {
   repository?: AtlasRepository;
+  cloudSync?: CloudSyncAdapter;
   children: ReactNode;
 }
 
 export function AtlasProvider({
   repository = defaultAtlasRepository,
+  cloudSync = defaultCloudSyncAdapter,
   children,
 }: AtlasProviderProps) {
   const initialLoadRef = useRef<ReturnType<AtlasRepository['load']> | null>(null);
@@ -141,6 +165,13 @@ export function AtlasProvider({
     () => initialLoadRef.current!.warning,
   );
 
+  // Auth & Cloud Sync state
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [pendingConflict, setPendingConflict] = useState<PendingSyncConflict | null>(null);
+
   const [selectedCountryCodes, setSelectedCountryCodes] = useState<string[]>([]);
   const [panelOpen, setPanelOpen] = useState(false);
   const [multiSelectActive, setMultiSelectActive] = useState(false);
@@ -153,7 +184,19 @@ export function AtlasProvider({
   const [mapPickMode, setMapPickMode] = useState<MapPickMode | null>(null);
   const [draftRoutePreview, setDraftRoutePreview] = useState<DraftRoutePreview | null>(null);
 
-  const persist = useCallback(
+  // Live refs for safe async reconciliation without tearing down listeners on every edit
+  const tripsRef = useRef<TripRecord[]>(trips);
+  tripsRef.current = trips;
+  const preferencesRef = useRef<AtlasPreferences>(preferences);
+  preferencesRef.current = preferences;
+
+  const activeCloudUidRef = useRef<string | null>(null);
+  const wasSignedInRef = useRef(false);
+  const suppressClearOnSignOutRef = useRef(false);
+  const unsubCloudRef = useRef<(() => void) | null>(null);
+  const authSeqRef = useRef(0);
+
+  const persistLocal = useCallback(
     (nextTrips: TripRecord[], nextPreferences: AtlasPreferences) => {
       const payload: AtlasStorageV1 = {
         schemaVersion: 1,
@@ -167,6 +210,348 @@ export function AtlasProvider({
     },
     [repository],
   );
+
+  const clearLocalTripsPreservingPrefs = useCallback(
+    (prefs: AtlasPreferences) => {
+      persistLocal([], prefs);
+    },
+    [persistLocal],
+  );
+
+  const resetPanelSelection = useCallback(() => {
+    setSelectedCountryCodes([]);
+    setPanelOpen(false);
+    setPanelDirty(false);
+    setMultiSelectActive(false);
+    setMapPickMode(null);
+    setDraftRoutePreview(null);
+    setAnchorBounds(null);
+  }, []);
+
+  const applySyncedSettings = useCallback(
+    (remoteSettings: SyncedAtlasPreferences) => {
+      const nextPrefs: AtlasPreferences = {
+        ...preferencesRef.current,
+        mapProjection: remoteSettings.mapProjection,
+        showAntarctica: remoteSettings.showAntarctica,
+      };
+      preferencesRef.current = nextPrefs;
+      setPreferences(nextPrefs);
+      if (!remoteSettings.showAntarctica) {
+        setSelectedCountryCodes((prev) => {
+          const filtered = prev.filter((c) => c !== 'ATA');
+          if (prev.length > 0 && filtered.length === 0) {
+            setPanelOpen(false);
+            setMultiSelectActive(false);
+            setMapPickMode(null);
+            setDraftRoutePreview(null);
+            setAnchorBounds(null);
+          }
+          return filtered;
+        });
+      }
+      return nextPrefs;
+    },
+    [],
+  );
+
+  const attachCloudSubscription = useCallback(
+    (uid: string) => {
+      unsubCloudRef.current?.();
+      activeCloudUidRef.current = uid;
+
+      unsubCloudRef.current = cloudSync.subscribeToUserData(uid, {
+        onTrips: (remoteTrips) => {
+          tripsRef.current = remoteTrips;
+          setTrips(remoteTrips);
+        },
+        onSettings: (remoteSettings) => {
+          applySyncedSettings(remoteSettings);
+        },
+        onSyncStatus: (status) => {
+          setSyncStatus(status);
+        },
+        onError: (message) => {
+          setAuthError(message);
+        },
+      });
+    },
+    [applySyncedSettings, cloudSync],
+  );
+
+  useEffect(() => {
+    if (!cloudSync.isAvailable) return;
+
+    const unsubAuth = cloudSync.onAuthStateChanged((nextUser) => {
+      const seq = ++authSeqRef.current;
+
+      if (!nextUser) {
+        unsubCloudRef.current?.();
+        unsubCloudRef.current = null;
+        activeCloudUidRef.current = null;
+
+        const shouldClear = wasSignedInRef.current && !suppressClearOnSignOutRef.current;
+        suppressClearOnSignOutRef.current = false;
+        wasSignedInRef.current = false;
+
+        setUser(null);
+        setPendingConflict(null);
+        setSyncStatus('local');
+        setAuthLoading(false);
+
+        if (shouldClear) {
+          tripsRef.current = [];
+          setTrips([]);
+          clearLocalTripsPreservingPrefs(preferencesRef.current);
+          resetPanelSelection();
+        }
+        return;
+      }
+
+      // Already synced to this exact account
+      if (activeCloudUidRef.current === nextUser.uid) {
+        setUser(nextUser);
+        return;
+      }
+
+      wasSignedInRef.current = true;
+      setUser(nextUser);
+      setAuthLoading(true);
+      setSyncStatus('syncing');
+      setAuthError(null);
+
+      void (async () => {
+        try {
+          const snapshot = await cloudSync.fetchUserSnapshot(nextUser.uid);
+          if (seq !== authSeqRef.current) return;
+
+          const localTrips = tripsRef.current;
+          const localPrefs = preferencesRef.current;
+          const classification = classifySignInSync(localTrips, snapshot.trips);
+
+          if (classification === 'conflict') {
+            setPendingConflict({
+              user: nextUser,
+              localTrips,
+              cloudTrips: snapshot.trips,
+              cloudSettings: snapshot.settings,
+            });
+            setAuthLoading(false);
+            return;
+          }
+
+          if (classification === 'upload-local') {
+            await cloudSync.mergeTripsIntoCloud(nextUser.uid, localTrips);
+            if (seq !== authSeqRef.current) return;
+
+            const syncedPrefs: SyncedAtlasPreferences = {
+              mapProjection: localPrefs.mapProjection,
+              showAntarctica: localPrefs.showAntarctica,
+            };
+            await cloudSync.saveSyncedSettings(nextUser.uid, syncedPrefs);
+            if (seq !== authSeqRef.current) return;
+
+            clearLocalTripsPreservingPrefs(localPrefs);
+            setSyncStatus('synced');
+            attachCloudSubscription(nextUser.uid);
+            setAuthLoading(false);
+            return;
+          }
+
+          // 'load-cloud' or 'in-sync'
+          let appliedPrefs = localPrefs;
+          if (snapshot.settings) {
+            appliedPrefs = applySyncedSettings(snapshot.settings);
+          } else {
+            await cloudSync.saveSyncedSettings(nextUser.uid, {
+              mapProjection: localPrefs.mapProjection,
+              showAntarctica: localPrefs.showAntarctica,
+            });
+            if (seq !== authSeqRef.current) return;
+          }
+
+          tripsRef.current = snapshot.trips;
+          setTrips(snapshot.trips);
+          clearLocalTripsPreservingPrefs(appliedPrefs);
+          setSyncStatus('synced');
+          attachCloudSubscription(nextUser.uid);
+          setAuthLoading(false);
+        } catch (err) {
+          if (seq !== authSeqRef.current) return;
+          setSyncStatus('error');
+          setAuthError(
+            err instanceof Error ? err.message : 'Could not sync your trips from the cloud.',
+          );
+          setAuthLoading(false);
+        }
+      })();
+    });
+
+    return () => {
+      unsubAuth();
+      unsubCloudRef.current?.();
+      unsubCloudRef.current = null;
+    };
+  }, [
+    applySyncedSettings,
+    attachCloudSubscription,
+    clearLocalTripsPreservingPrefs,
+    cloudSync,
+    resetPanelSelection,
+  ]);
+
+  const signInWithGoogle = useCallback(async () => {
+    if (!cloudSync.isAvailable) return;
+    setAuthError(null);
+    setAuthLoading(true);
+    try {
+      await cloudSync.signInWithGoogle();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Could not sign in with Google.');
+      setAuthLoading(false);
+    }
+  }, [cloudSync]);
+
+  const resolveSyncConflict = useCallback(
+    async (strategy: ConflictResolutionStrategy) => {
+      if (!pendingConflict) return;
+      const { user: conflictUser, localTrips, cloudTrips, cloudSettings } = pendingConflict;
+      setAuthLoading(true);
+      setAuthError(null);
+
+      try {
+        const localPrefs = preferencesRef.current;
+        let finalTrips: TripRecord[];
+        let finalPrefs = localPrefs;
+
+        if (strategy === 'merge') {
+          finalTrips = mergeTrips(localTrips, cloudTrips);
+          await cloudSync.mergeTripsIntoCloud(conflictUser.uid, finalTrips);
+          if (cloudSettings) {
+            finalPrefs = applySyncedSettings(cloudSettings);
+          } else {
+            await cloudSync.saveSyncedSettings(conflictUser.uid, {
+              mapProjection: localPrefs.mapProjection,
+              showAntarctica: localPrefs.showAntarctica,
+            });
+          }
+        } else if (strategy === 'keep-cloud') {
+          finalTrips = cloudTrips;
+          if (cloudSettings) {
+            finalPrefs = applySyncedSettings(cloudSettings);
+          }
+        } else {
+          // 'replace-cloud'
+          finalTrips = localTrips;
+          await cloudSync.replaceAllTrips(
+            conflictUser.uid,
+            localTrips,
+            cloudTrips.map((t) => t.id),
+          );
+          await cloudSync.saveSyncedSettings(conflictUser.uid, {
+            mapProjection: localPrefs.mapProjection,
+            showAntarctica: localPrefs.showAntarctica,
+          });
+        }
+
+        tripsRef.current = finalTrips;
+        setTrips(finalTrips);
+        clearLocalTripsPreservingPrefs(finalPrefs);
+        setPendingConflict(null);
+        setSyncStatus('synced');
+        attachCloudSubscription(conflictUser.uid);
+      } catch (err) {
+        setSyncStatus('error');
+        setAuthError(
+          err instanceof Error ? err.message : 'Could not complete conflict resolution.',
+        );
+      } finally {
+        setAuthLoading(false);
+      }
+    },
+    [
+      applySyncedSettings,
+      attachCloudSubscription,
+      clearLocalTripsPreservingPrefs,
+      cloudSync,
+      pendingConflict,
+    ],
+  );
+
+  const cancelSyncConflict = useCallback(async () => {
+    // Preserve untouched local trips on this device while cleanly cancelling sign-in
+    suppressClearOnSignOutRef.current = true;
+    setPendingConflict(null);
+    setAuthError(null);
+    try {
+      await cloudSync.signOut();
+    } catch {
+      suppressClearOnSignOutRef.current = false;
+    }
+  }, [cloudSync]);
+
+  const signOut = useCallback(async () => {
+    setAuthError(null);
+    unsubCloudRef.current?.();
+    unsubCloudRef.current = null;
+    activeCloudUidRef.current = null;
+
+    try {
+      await cloudSync.signOut();
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Could not sign out.');
+      return;
+    }
+
+    wasSignedInRef.current = false;
+    tripsRef.current = [];
+    setTrips([]);
+    setUser(null);
+    setPendingConflict(null);
+    setSyncStatus('local');
+    clearLocalTripsPreservingPrefs(preferencesRef.current);
+    resetPanelSelection();
+  }, [clearLocalTripsPreservingPrefs, cloudSync, resetPanelSelection]);
+
+  const deleteAccount = useCallback(async (): Promise<boolean> => {
+    const currentUser = user;
+    if (!currentUser) return false;
+
+    setAuthError(null);
+    setAuthLoading(true);
+
+    // Pause live listener during wipe so intermediate deletes don't flicker UI
+    unsubCloudRef.current?.();
+    unsubCloudRef.current = null;
+    activeCloudUidRef.current = null;
+
+    try {
+      await cloudSync.deleteAccountAndData(currentUser.uid);
+
+      wasSignedInRef.current = false;
+      tripsRef.current = [];
+      setTrips([]);
+      setUser(null);
+      setPendingConflict(null);
+      setSyncStatus('local');
+      clearLocalTripsPreservingPrefs(preferencesRef.current);
+      resetPanelSelection();
+      return true;
+    } catch (err) {
+      // User canceled re-auth or network failed — restore live sync cleanly
+      setAuthError(
+        err instanceof Error ? err.message : 'Could not delete your account. Please try again.',
+      );
+      attachCloudSubscription(currentUser.uid);
+      return false;
+    } finally {
+      setAuthLoading(false);
+    }
+  }, [attachCloudSubscription, clearLocalTripsPreservingPrefs, cloudSync, resetPanelSelection, user]);
+
+  const dismissAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
 
   const worldMap = useMemo(
     () => getProjectedWorldMap(preferences.showAntarctica),
@@ -211,8 +596,6 @@ export function AtlasProvider({
 
   const selectedCountry = selectedCountries[0] ?? null;
 
-  // Compute routes to render on the map whenever a country with stopover routes is selected,
-  // assigning a distinct color from ROUTE_PALETTE to each route within the active selection.
   const { activeRoutes, routeColorByTripId } = useMemo(() => {
     const colorMap = new Map<string, string>();
     const routes: RenderedRoute[] = [];
@@ -340,28 +723,16 @@ export function AtlasProvider({
   }, [selectedCountryCodes.length]);
 
   const clearMultiSelect = useCallback(() => {
-    setSelectedCountryCodes([]);
-    setMultiSelectActive(false);
-    setPanelOpen(false);
-    setPanelDirty(false);
-    setMapPickMode(null);
-    setDraftRoutePreview(null);
-    setAnchorBounds(null);
-  }, []);
+    resetPanelSelection();
+  }, [resetPanelSelection]);
 
   const updateAnchorBounds = useCallback((anchor: AnchorBounds | null) => {
     setAnchorBounds(anchor);
   }, []);
 
   const closeCountryPanel = useCallback(() => {
-    setPanelOpen(false);
-    setPanelDirty(false);
-    setMultiSelectActive(false);
-    setMapPickMode(null);
-    setDraftRoutePreview(null);
-    setSelectedCountryCodes([]);
-    setAnchorBounds(null);
-  }, []);
+    resetPanelSelection();
+  }, [resetPanelSelection]);
 
   const requestDismissPopover = useCallback(() => {
     if (!panelOpen || preferences.panelMode !== 'popover' || mapPickMode !== null) return;
@@ -395,11 +766,20 @@ export function AtlasProvider({
         createdAt: now,
         updatedAt: now,
       };
-      setTrips((prev) => {
-        const next = [newTrip, ...prev];
-        persist(next, preferences);
-        return next;
-      });
+      const nextTrips = [newTrip, ...tripsRef.current];
+      tripsRef.current = nextTrips;
+      setTrips(nextTrips);
+
+      const cloudUid = activeCloudUidRef.current;
+      if (cloudUid) {
+        void cloudSync.upsertTrip(cloudUid, newTrip).catch((err) => {
+          setSyncStatus('error');
+          setAuthError(err instanceof Error ? err.message : 'Could not save trip to cloud.');
+        });
+      } else {
+        persistLocal(nextTrips, preferencesRef.current);
+      }
+
       setMultiSelectActive(false);
       setMapPickMode(null);
       setDraftRoutePreview(null);
@@ -408,7 +788,7 @@ export function AtlasProvider({
       }
       return newTrip;
     },
-    [persist, preferences],
+    [cloudSync, persistLocal],
   );
 
   const updateTrip = useCallback(
@@ -416,75 +796,118 @@ export function AtlasProvider({
       const now = new Date().toISOString();
       const codes = dedupeCodes(patch.countryCodes);
       const stopovers = patch.stopovers && patch.stopovers.length > 0 ? patch.stopovers : undefined;
-      setTrips((prev) => {
-        const next = prev.map((trip) =>
-          trip.id === tripId
-            ? {
-                ...trip,
-                countryCodes: codes.length > 0 ? codes : trip.countryCodes,
-                startDate: patch.startDate,
-                endDate: patch.endDate,
-                notes: patch.notes.trim(),
-                stopovers,
-                updatedAt: now,
-              }
-            : trip,
-        );
-        persist(next, preferences);
-        return next;
+
+      let updatedRecord: TripRecord | null = null;
+      const nextTrips = tripsRef.current.map((trip) => {
+        if (trip.id !== tripId) return trip;
+        updatedRecord = {
+          ...trip,
+          countryCodes: codes.length > 0 ? codes : trip.countryCodes,
+          startDate: patch.startDate,
+          endDate: patch.endDate,
+          notes: patch.notes.trim(),
+          ...(stopovers ? { stopovers } : { stopovers: undefined }),
+          updatedAt: now,
+        };
+        return updatedRecord;
       });
+
+      tripsRef.current = nextTrips;
+      setTrips(nextTrips);
+
+      const cloudUid = activeCloudUidRef.current;
+      if (cloudUid && updatedRecord) {
+        void cloudSync.upsertTrip(cloudUid, updatedRecord).catch((err) => {
+          setSyncStatus('error');
+          setAuthError(err instanceof Error ? err.message : 'Could not update trip in cloud.');
+        });
+      } else {
+        persistLocal(nextTrips, preferencesRef.current);
+      }
+
       setMapPickMode(null);
       setDraftRoutePreview(null);
     },
-    [persist, preferences],
+    [cloudSync, persistLocal],
   );
 
   const deleteTrip = useCallback(
     (tripId: string) => {
-      setTrips((prev) => {
-        const next = prev.filter((trip) => trip.id !== tripId);
-        persist(next, preferences);
-        return next;
-      });
+      const nextTrips = tripsRef.current.filter((trip) => trip.id !== tripId);
+      tripsRef.current = nextTrips;
+      setTrips(nextTrips);
+
+      const cloudUid = activeCloudUidRef.current;
+      if (cloudUid) {
+        void cloudSync.deleteTrip(cloudUid, tripId).catch((err) => {
+          setSyncStatus('error');
+          setAuthError(err instanceof Error ? err.message : 'Could not delete trip from cloud.');
+        });
+      } else {
+        persistLocal(nextTrips, preferencesRef.current);
+      }
     },
-    [persist, preferences],
+    [cloudSync, persistLocal],
   );
 
   const replaceAllTrips = useCallback(
     (nextTrips: TripRecord[]) => {
+      const previousIds = tripsRef.current.map((t) => t.id);
+      tripsRef.current = nextTrips;
       setTrips(nextTrips);
-      persist(nextTrips, preferences);
-      setSelectedCountryCodes([]);
-      setPanelOpen(false);
-      setPanelDirty(false);
-      setMultiSelectActive(false);
-      setMapPickMode(null);
-      setDraftRoutePreview(null);
-      setAnchorBounds(null);
+
+      const cloudUid = activeCloudUidRef.current;
+      if (cloudUid) {
+        void cloudSync.replaceAllTrips(cloudUid, nextTrips, previousIds).catch((err) => {
+          setSyncStatus('error');
+          setAuthError(err instanceof Error ? err.message : 'Could not update trips in cloud.');
+        });
+      } else {
+        persistLocal(nextTrips, preferencesRef.current);
+      }
+
+      resetPanelSelection();
     },
-    [persist, preferences],
+    [cloudSync, persistLocal, resetPanelSelection],
   );
 
   const setPanelMode = useCallback(
     (mode: PanelMode) => {
-      setPreferences((prev) => {
-        if (prev.panelMode === mode) return prev;
-        const next = { ...prev, panelMode: mode };
-        persist(trips, next);
-        return next;
-      });
+      if (preferencesRef.current.panelMode === mode) return;
+      const nextPrefs: AtlasPreferences = { ...preferencesRef.current, panelMode: mode };
+      preferencesRef.current = nextPrefs;
+      setPreferences(nextPrefs);
+
+      // Per-device preference: always stored locally; keep local trips empty when cloud-synced
+      const cloudUid = activeCloudUidRef.current;
+      persistLocal(cloudUid ? [] : tripsRef.current, nextPrefs);
     },
-    [persist, trips],
+    [persistLocal],
   );
 
   const setShowAntarctica = useCallback(
     (show: boolean) => {
-      setPreferences((prev) => {
-        if (prev.showAntarctica === show) return prev;
-        const next = { ...prev, showAntarctica: show };
-        persist(trips, next);
-        return next;
-      });
+      if (preferencesRef.current.showAntarctica === show) return;
+      const nextPrefs: AtlasPreferences = { ...preferencesRef.current, showAntarctica: show };
+      preferencesRef.current = nextPrefs;
+      setPreferences(nextPrefs);
+
+      const cloudUid = activeCloudUidRef.current;
+      if (cloudUid) {
+        void cloudSync
+          .saveSyncedSettings(cloudUid, {
+            mapProjection: nextPrefs.mapProjection,
+            showAntarctica: nextPrefs.showAntarctica,
+          })
+          .catch((err) => {
+            setAuthError(
+              err instanceof Error ? err.message : 'Could not sync map display settings.',
+            );
+          });
+      } else {
+        persistLocal(tripsRef.current, nextPrefs);
+      }
+
       if (!show) {
         setSelectedCountryCodes((prev) => {
           const next = prev.filter((c) => c !== 'ATA');
@@ -499,19 +922,33 @@ export function AtlasProvider({
         });
       }
     },
-    [persist, trips],
+    [cloudSync, persistLocal],
   );
 
   const setMapProjection = useCallback(
     (mode: MapProjectionMode) => {
-      setPreferences((prev) => {
-        if (prev.mapProjection === mode) return prev;
-        const next = { ...prev, mapProjection: mode };
-        persist(trips, next);
-        return next;
-      });
+      if (preferencesRef.current.mapProjection === mode) return;
+      const nextPrefs: AtlasPreferences = { ...preferencesRef.current, mapProjection: mode };
+      preferencesRef.current = nextPrefs;
+      setPreferences(nextPrefs);
+
+      const cloudUid = activeCloudUidRef.current;
+      if (cloudUid) {
+        void cloudSync
+          .saveSyncedSettings(cloudUid, {
+            mapProjection: nextPrefs.mapProjection,
+            showAntarctica: nextPrefs.showAntarctica,
+          })
+          .catch((err) => {
+            setAuthError(
+              err instanceof Error ? err.message : 'Could not sync map display settings.',
+            );
+          });
+      } else {
+        persistLocal(tripsRef.current, nextPrefs);
+      }
     },
-    [persist, trips],
+    [cloudSync, persistLocal],
   );
 
   const setAllTripsOpen = useCallback((open: boolean) => {
@@ -551,6 +988,18 @@ export function AtlasProvider({
       mapPickMode,
       activeRoutes,
       routeColorByTripId,
+      authAvailable: cloudSync.isAvailable,
+      authLoading,
+      user,
+      syncStatus,
+      authError,
+      pendingConflict,
+      signInWithGoogle,
+      resolveSyncConflict,
+      cancelSyncConflict,
+      signOut,
+      deleteAccount,
+      dismissAuthError,
       selectCountry,
       selectCountriesAndFocus,
       toggleCountryInMultiSelect,
@@ -597,6 +1046,18 @@ export function AtlasProvider({
       mapPickMode,
       activeRoutes,
       routeColorByTripId,
+      cloudSync.isAvailable,
+      authLoading,
+      user,
+      syncStatus,
+      authError,
+      pendingConflict,
+      signInWithGoogle,
+      resolveSyncConflict,
+      cancelSyncConflict,
+      signOut,
+      deleteAccount,
+      dismissAuthError,
       selectCountry,
       selectCountriesAndFocus,
       toggleCountryInMultiSelect,

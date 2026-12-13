@@ -1,0 +1,196 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (Named Database: "atlas")
+// ===============================================================
+//
+// Collection: users
+// Document ID: {uid} (Firebase Auth UID)
+// Access: Owner-only get, create, update, delete; list explicitly denied.
+// Fields:
+//   - mapProjection: string (required, enum: 'flat' | 'globe') - active map projection
+//   - showAntarctica: bool (required) - whether Antarctica is displayed on the map
+//   - updatedAt: string (required, 1..64 chars, ISO-8601 timestamp) - last settings update
+//
+// Subcollection: users/{uid}/trips
+// Document ID: {tripId} (must match document `id` field, 1..128 chars)
+// Access: Owner-only read (get + list), create, update, delete.
+// Fields:
+//   - id: string (required, immutable on update, must equal {tripId}, 1..128 chars)
+//   - countryCodes: list<string> (required, 1..260 items) - ISO 3166-1 / 3166-2 codes
+//   - startDate: map (optional, PartialDate: { year: int 1900..2200, month?: int 1..12, day?: int 1..31 (requires month) })
+//   - endDate: map (optional, requires startDate, PartialDate >= startDate at shared precision)
+//   - notes: string (required, 0..20000 chars) - trip journal notes
+//   - stopovers: list<map> (optional, 0..100 items, TripStopover: { id, name, countryCode, lon, lat })
+//   - createdAt: string (required, 1..64 chars, ISO-8601 timestamp; rewritable via setDoc on JSON import/replace)
+//   - updatedAt: string (required, 1..64 chars, ISO-8601 timestamp)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path scoped to {uid}.
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Validate that the incoming document contains only the allowed fields.
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that the incoming document contains all required fields.
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that specified immutable fields are unchanged on update.
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate that a value is a string within [minLen, maxLen].
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate that a value is an int or float within [minVal, maxVal].
+    function isBoundedNumber(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    // Validate an ISO-8601 timestamp string (type and length bounded).
+    function isValidTimestampString(val) {
+      return isBoundedString(val, 1, 64);
+    }
+
+    // Validate a PartialDate map: { year, month?, day? }.
+    // A day value is only valid when month is also provided.
+    function isValidPartialDate(d) {
+      return d is map &&
+        d.keys().hasOnly(['year', 'month', 'day']) &&
+        d.keys().hasAll(['year']) &&
+        d.year is int && d.year >= 1900 && d.year <= 2200 &&
+        (!('month' in d) || (d.month is int && d.month >= 1 && d.month <= 12)) &&
+        (!('day' in d) || ('month' in d && d.day is int && d.day >= 1 && d.day <= 31));
+    }
+
+    // Validate that endDate is not earlier than startDate at shared precision.
+    function isValidDateRange(start, end) {
+      return end.year > start.year ||
+        (end.year == start.year && (
+          !('month' in start) || !('month' in end) ||
+          end.month > start.month ||
+          (end.month == start.month && (
+            !('day' in start) || !('day' in end) ||
+            end.day >= start.day
+          ))
+        ));
+    }
+
+    // Validate a TripStopover map: { id, name, countryCode, lon, lat }.
+    function isValidStopover(s) {
+      return s is map &&
+        s.keys().hasOnly(['id', 'name', 'countryCode', 'lon', 'lat']) &&
+        s.keys().hasAll(['id', 'name', 'countryCode', 'lon', 'lat']) &&
+        isBoundedString(s.id, 1, 128) &&
+        isBoundedString(s.name, 1, 200) &&
+        isBoundedString(s.countryCode, 1, 16) &&
+        isBoundedNumber(s.lon, -180, 180) &&
+        isBoundedNumber(s.lat, -90, 90);
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in BOTH create and update rules)
+    // ===============================================================
+
+    // Validate /users/{uid} synced settings document.
+    function isValidUserSettings(data) {
+      return hasOnlyAllowedFields(['mapProjection', 'showAntarctica', 'updatedAt']) &&
+        hasRequiredFields(['mapProjection', 'showAntarctica', 'updatedAt']) &&
+        data.mapProjection is string &&
+        data.mapProjection in ['flat', 'globe'] &&
+        data.showAntarctica is bool &&
+        isValidTimestampString(data.updatedAt);
+    }
+
+    // Validate /users/{uid}/trips/{tripId} trip document.
+    function isValidTrip(data, tripId) {
+      return hasOnlyAllowedFields([
+          'id',
+          'countryCodes',
+          'startDate',
+          'endDate',
+          'notes',
+          'stopovers',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        hasRequiredFields([
+          'id',
+          'countryCodes',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isBoundedString(data.id, 1, 128) &&
+        data.id == tripId &&
+        data.countryCodes is list &&
+        data.countryCodes.size() >= 1 &&
+        data.countryCodes.size() <= 260 &&
+        isBoundedString(data.countryCodes[0], 1, 16) &&
+        isBoundedString(data.notes, 0, 20000) &&
+        isValidTimestampString(data.createdAt) &&
+        isValidTimestampString(data.updatedAt) &&
+        (!('startDate' in data) || isValidPartialDate(data.startDate)) &&
+        (!('endDate' in data) || (
+          'startDate' in data &&
+          isValidPartialDate(data.endDate) &&
+          isValidDateRange(data.startDate, data.endDate)
+        )) &&
+        (!('stopovers' in data) || (
+          data.stopovers is list &&
+          data.stopovers.size() <= 100 &&
+          (data.stopovers.size() == 0 || isValidStopover(data.stopovers[0]))
+        ));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Synced per-user atlas settings document
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create: if isOwner(uid) && isValidUserSettings(request.resource.data);
+      allow update: if isOwner(uid) && isValidUserSettings(request.resource.data);
+      allow delete: if isOwner(uid);
+
+      // Per-user visited-countries trip records
+      match /trips/{tripId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidTrip(request.resource.data, tripId);
+        allow update: if isOwner(uid) &&
+          isValidTrip(request.resource.data, tripId) &&
+          areImmutableFieldsUnchanged(['id']);
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // Default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

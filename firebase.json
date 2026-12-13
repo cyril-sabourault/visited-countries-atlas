@@ -1,0 +1,22 @@
+{
+  "firestore": {
+    "database": "atlas",
+    "location": "europe-west1",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "World Atlas",
+        "supportEmail": "contact@sabourau.lt",
+        "authorizedRedirectUris": [
+          "https://sandbox-csabourault.firebaseapp.com/__/auth/handler",
+          "https://atlas.sabourau.lt/__/auth/handler",
+          "https://cyril-sabourault.github.io/__/auth/handler",
+          "http://localhost:5173"
+        ]
+      }
+    }
+  }
+}

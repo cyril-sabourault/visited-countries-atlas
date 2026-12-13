@@ -46,6 +46,33 @@ export interface AtlasPreferences {
   mapProjection: MapProjectionMode;
 }
 
+export interface SyncedAtlasPreferences {
+  showAntarctica: boolean;
+  mapProjection: MapProjectionMode;
+}
+
+export interface DeviceAtlasPreferences {
+  panelMode: PanelMode;
+}
+
+export interface AuthUser {
+  uid: string;
+  displayName: string | null;
+  email: string | null;
+  photoURL: string | null;
+}
+
+export type SyncStatus = 'local' | 'syncing' | 'synced' | 'offline' | 'error';
+
+export type ConflictResolutionStrategy = 'merge' | 'keep-cloud' | 'replace-cloud';
+
+export interface PendingSyncConflict {
+  user: AuthUser;
+  localTrips: TripRecord[];
+  cloudTrips: TripRecord[];
+  cloudSettings: SyncedAtlasPreferences | null;
+}
+
 export interface AtlasStorageV1 {
   schemaVersion: 1;
   trips: TripRecord[];

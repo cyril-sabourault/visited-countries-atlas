@@ -1,5 +1,6 @@
 import { useAtlas } from '../state/AtlasContext';
 import { CountrySearch } from './CountrySearch';
+import { UserAvatar } from './UserAvatar';
 
 interface MinimalCornerHUDProps {
   onZoomIn: () => void;
@@ -18,8 +19,12 @@ export function MinimalCornerHUD({
     allTripsOpen,
     settingsOpen,
     storageWarning,
+    authAvailable,
+    authLoading,
+    user,
     setAllTripsOpen,
     setSettingsOpen,
+    signInWithGoogle,
     dismissStorageWarning,
   } = useAtlas();
 
@@ -40,7 +45,7 @@ export function MinimalCornerHUD({
         </span>
       </header>
 
-      {/* Top-Right: Search, All Trips, and Settings (panel style lives in Settings) */}
+      {/* Top-Right: Search, All Trips, and Sign-in/Settings or User Avatar */}
       <nav className="hud-top-right" aria-label="Atlas controls">
         <CountrySearch />
 
@@ -60,24 +65,54 @@ export function MinimalCornerHUD({
 
           <span className="hud-divider" aria-hidden="true" />
 
-          <button
-            type="button"
-            className="hud-btn hud-btn-icon"
-            aria-label="Settings"
-            aria-expanded={settingsOpen}
-            aria-controls="settings-drawer"
-            title="Settings"
-            onClick={() => setSettingsOpen(!settingsOpen)}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-              <circle cx="12" cy="12" r="3" />
-              <path
-                d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
+          {user ? (
+            <button
+              type="button"
+              className="hud-btn hud-avatar-btn"
+              aria-label="Settings"
+              aria-expanded={settingsOpen}
+              aria-controls="settings-drawer"
+              title={`${user.displayName || user.email || 'Account'} — Settings`}
+              onClick={() => setSettingsOpen(!settingsOpen)}
+            >
+              <UserAvatar user={user} size="sm" />
+            </button>
+          ) : (
+            <>
+              {authAvailable && (
+                <>
+                  <button
+                    type="button"
+                    className="hud-btn hud-signin-btn"
+                    disabled={authLoading}
+                    onClick={() => void signInWithGoogle()}
+                  >
+                    {authLoading ? 'Signing in…' : 'Sign in'}
+                  </button>
+                  <span className="hud-divider" aria-hidden="true" />
+                </>
+              )}
+
+              <button
+                type="button"
+                className="hud-btn hud-btn-icon"
+                aria-label="Settings"
+                aria-expanded={settingsOpen}
+                aria-controls="settings-drawer"
+                title="Settings"
+                onClick={() => setSettingsOpen(!settingsOpen)}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3" />
+                  <path
+                    d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+            </>
+          )}
         </div>
       </nav>
 

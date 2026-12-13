@@ -14,6 +14,8 @@ export default defineConfig(({ mode }) => {
           manualChunks: {
             'world-atlas-data': ['world-atlas/countries-50m.json'],
             'd3-cartography': ['d3-geo', 'd3-selection', 'd3-zoom', 'topojson-client'],
+            'firebase-auth': ['firebase/app', 'firebase/auth'],
+            'firebase-firestore': ['firebase/firestore'],
           },
         },
       },

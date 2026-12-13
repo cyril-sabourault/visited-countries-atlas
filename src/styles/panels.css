@@ -1330,3 +1330,273 @@ button.trip-country-pill:hover {
   line-height: 1.5;
   color: var(--color-ink-muted);
 }
+
+/* ============================================================
+   Phase 2: User Avatar, Account Card, Scope Pills & Conflict Dialog
+   ============================================================ */
+.user-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
+  background-color: var(--color-accent);
+  color: #fcfbf7;
+  font-weight: 600;
+  flex-shrink: 0;
+  border: 1px solid rgba(29, 36, 32, 0.12);
+}
+
+.user-avatar-sm {
+  width: 28px;
+  height: 28px;
+  font-size: 0.78rem;
+}
+
+.user-avatar-md {
+  width: 42px;
+  height: 42px;
+  font-size: 1.05rem;
+}
+
+.user-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.user-avatar-initial {
+  line-height: 1;
+  user-select: none;
+}
+
+.settings-section-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.settings-section-heading-row .settings-section-title {
+  margin: 0;
+}
+
+.settings-scope-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-muted);
+  border: 1px solid var(--color-hairline);
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+}
+
+.settings-scope-pill.is-synced {
+  background-color: var(--color-accent-soft);
+  border-color: rgba(59, 110, 97, 0.22);
+  color: var(--color-accent);
+}
+
+.settings-account-card {
+  padding: 0.85rem 0.95rem;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-hairline);
+}
+
+.settings-account-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.settings-account-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.settings-account-name {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--color-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-account-email {
+  font-size: 0.78rem;
+  color: var(--color-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-sync-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+  padding: 0.14rem 0.5rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 500;
+  background-color: var(--color-surface-muted);
+  color: var(--color-ink-secondary);
+}
+
+.settings-sync-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: currentColor;
+}
+
+.settings-sync-badge.is-synced {
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.settings-sync-badge.is-offline {
+  background-color: var(--color-warning-bg);
+  color: var(--color-warning-ink);
+}
+
+.settings-sync-badge.is-error {
+  background-color: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.settings-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.settings-google-btn {
+  width: 100%;
+}
+
+.settings-auth-alert {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-danger-soft);
+  border: 1px solid rgba(166, 61, 51, 0.22);
+  color: var(--color-danger);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+/* Interactive Sync Conflict Dialog */
+dialog.conflict-modal {
+  width: min(460px, calc(100vw - 32px));
+}
+
+.conflict-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.9rem;
+}
+
+.conflict-count-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.6rem;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-muted);
+  border: 1px solid var(--color-hairline);
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--color-ink-secondary);
+}
+
+.conflict-count-pill.is-cloud {
+  background-color: var(--color-accent-soft);
+  border-color: rgba(59, 110, 97, 0.22);
+  color: var(--color-accent);
+}
+
+.conflict-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.conflict-option-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-hairline-strong);
+  background-color: var(--color-surface-elevated);
+  text-align: left;
+  transition: background-color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease;
+}
+
+.conflict-option-btn:hover:not(:disabled) {
+  background-color: var(--color-surface-muted);
+}
+
+.conflict-option-btn.is-primary {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-soft);
+}
+
+.conflict-option-btn.is-primary:hover:not(:disabled) {
+  background-color: rgba(59, 110, 97, 0.17);
+}
+
+.conflict-option-btn.is-danger {
+  border-color: rgba(166, 61, 51, 0.35);
+}
+
+.conflict-option-btn.is-danger:hover:not(:disabled) {
+  background-color: var(--color-danger-soft);
+}
+
+.conflict-option-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.conflict-option-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.conflict-option-btn.is-primary .conflict-option-title {
+  color: var(--color-accent);
+}
+
+.conflict-option-btn.is-danger .conflict-option-title {
+  color: var(--color-danger);
+}
+
+.conflict-option-desc {
+  font-size: 0.78rem;
+  line-height: 1.4;
+  color: var(--color-ink-secondary);
+}
+
+.conflict-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.85rem;
+}
