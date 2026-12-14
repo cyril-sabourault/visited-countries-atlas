@@ -3,8 +3,10 @@ import {
   computeDefaultFlatTransform,
   computeDefaultGlobeScale,
   computeFlatFocusTransform,
+  computeGlobeFocusBaseScale,
   computeGlobeFocusForPoints,
   computeGlobePanelOffset,
+  computeGlobeScaleForHeightChange,
   getAvailableScreenRect,
   mapPointToScreenWithTransform,
 } from './cameraFraming';
@@ -270,5 +272,80 @@ describe('cameraFraming helpers', () => {
     expect((2 * mobileGlobe * mobileFit) / 844).toBeCloseTo(0.84, 2);
     const desktopFit = Math.min(1440 / MAP_WIDTH, 900 / MAP_HEIGHT);
     expect((2 * desktopGlobe * desktopFit) / 900).toBeCloseTo(0.84, 2);
+  });
+
+  it('adapts 3D globe zoom proportionally to newly available height on mobile collapse/expand and returns null on desktop', () => {
+    const mobileViewport = { width: 390, height: 844 };
+    const expanded = { sidePanelOpen: true, mobileBottomOccupied: 388 };
+    const collapsed = { sidePanelOpen: true, mobileBottomOccupied: 76 };
+
+    const expandedScale = 520;
+    const collapsedScale = computeGlobeScaleForHeightChange(
+      expandedScale,
+      mobileViewport,
+      expanded,
+      collapsed,
+      220,
+      5600,
+    );
+    expect(collapsedScale).not.toBeNull();
+    expect(collapsedScale!).toBeGreaterThan(expandedScale * 1.7);
+
+    // Expanding back restores the exact original scale
+    const restoredScale = computeGlobeScaleForHeightChange(
+      collapsedScale!,
+      mobileViewport,
+      collapsed,
+      expanded,
+      220,
+      5600,
+    );
+    expect(restoredScale).toBeCloseTo(expandedScale, 1);
+
+    // Desktop (>= 640px) never triggers mobile height-ratio rescaling
+    expect(
+      computeGlobeScaleForHeightChange(520, { width: 1280, height: 800 }, expanded, collapsed, 220, 5600),
+    ).toBeNull();
+  });
+
+  it('computes a viewport-scaled globe focus base radius on small-width screens so countries and itineraries zoom closer', () => {
+    const MAP_WIDTH = 1200;
+    const MAP_HEIGHT = 640;
+    const BASE = 278;
+
+    const desktopBase = computeGlobeFocusBaseScale(
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      { width: 1440, height: 900 },
+      { sidePanelOpen: true },
+      BASE,
+    );
+    expect(desktopBase).toBe(BASE);
+
+    const mobileBase = computeGlobeFocusBaseScale(
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      { width: 390, height: 844 },
+      { sidePanelOpen: true, mobileBottomOccupied: 388 },
+      BASE,
+    );
+    expect(mobileBase).toBeGreaterThan(BASE * 1.8);
+
+    // Single country with bounding corners + anchorCenter zooms tightly on mobile while centering on geoCentroid
+    const franceCorners: Array<[number, number]> = [
+      [2.2, 46.6],
+      [-4.8, 51.1],
+      [8.2, 51.1],
+      [-4.8, 42.3],
+      [8.2, 42.3],
+    ];
+    const desktopFocus = computeGlobeFocusForPoints([[2.2, 46.6]], desktopBase, 220, 7600, 620);
+    const mobileFocus = computeGlobeFocusForPoints(franceCorners, mobileBase, 220, 7600, 620, {
+      fillRatio: 0.6,
+      anchorCenter: [2.2, 46.6],
+    });
+    expect(mobileFocus.scale).toBeGreaterThan(desktopFocus.scale * 4);
+    expect(mobileFocus.rotation[0]).toBeCloseTo(-2.2, 1);
+    expect(mobileFocus.rotation[1]).toBeCloseTo(-46.6, 1);
   });
 });

@@ -829,10 +829,13 @@ describe('World Atlas Phase 1 E2E flows', () => {
         within(mobilePanel).queryByRole('button', { name: /Switch to anchored popover/i }),
       ).not.toBeInTheDocument();
 
-      // Type a note, measure expanded Y, collapse panel -> header remains & 2D map glides down into freed space
+      // Type a note, measure expanded Y & tight mobile 2D zoom (> desktop 18x cap), collapse panel -> header remains & 2D map glides down into freed space
       await user.type(within(mobilePanel).getByLabelText(/Memories, notes/i), 'Nice coast');
       const group = mobileContainer.querySelector('svg.map-svg > g')!;
-      const expandedTy = parseTranslateY(group.getAttribute('transform'));
+      const expandedTransform = group.getAttribute('transform');
+      const expandedTy = parseTranslateY(expandedTransform);
+      const mobileFlatK = Number(expandedTransform?.match(/scale\(([^)]+)\)/)?.[1] ?? 1);
+      expect(mobileFlatK).toBeGreaterThan(20);
 
       await user.click(within(mobilePanel).getByRole('button', { name: 'Collapse France panel' }));
       expect(mobilePanel.getAttribute('data-collapsed')).toBe('true');
@@ -948,4 +951,53 @@ describe('World Atlas Phase 1 E2E flows', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
     }
   });
+
+  it('dynamically adapts 3D globe zoom level on small-width devices when collapsing and expanding the side panel', async () => {
+    const user = userEvent.setup();
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+
+    const parseScale = (attr: string | null): number => {
+      const m = attr?.match(/scale\(([^)]+)\)/);
+      return m ? Number(m[1]) : 1;
+    };
+
+    try {
+      const repo = createLocalStorageRepository(createMemoryStorage());
+      repo.save({
+        schemaVersion: 1,
+        trips: [],
+        preferences: { panelMode: 'popover', showAntarctica: false, mapProjection: 'globe' },
+      });
+
+      const { container } = render(<App repository={repo} />);
+      const group = container.querySelector('svg.map-svg > g')!;
+
+      // Select France -> opens expanded mobile bottom-sheet Side Panel & settles focus zoom
+      await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+      await new Promise((r) => setTimeout(r, 980));
+
+      const panel = screen.getByRole('dialog', { name: 'France' });
+      const expandedScale = parseScale(group.getAttribute('transform'));
+      // On small-width screens, 3D globe zooms much tighter onto France (scale factor > 6x vs old ~1.5x)
+      expect(expandedScale).toBeGreaterThan(6);
+
+      // Collapse panel -> globe smoothly zooms in to fill the newly available height
+      await user.click(within(panel).getByRole('button', { name: 'Collapse France panel' }));
+      await new Promise((r) => setTimeout(r, 760));
+      const collapsedScale = parseScale(group.getAttribute('transform'));
+      expect(collapsedScale).toBeGreaterThan(expandedScale * 1.65);
+
+      // Expand panel again -> globe smoothly zooms back out to fit above the expanded panel
+      await user.click(within(panel).getByRole('button', { name: 'Expand France panel' }));
+      await new Promise((r) => setTimeout(r, 760));
+      const reExpandedScale = parseScale(group.getAttribute('transform'));
+      expect(reExpandedScale).toBeCloseTo(expandedScale, 1);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  }, 15000);
 });

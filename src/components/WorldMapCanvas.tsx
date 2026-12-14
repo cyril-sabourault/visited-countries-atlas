@@ -22,8 +22,10 @@ import {
   computeDefaultFlatTransform,
   computeDefaultGlobeScale,
   computeFlatFocusTransform,
+  computeGlobeFocusBaseScale,
   computeGlobeFocusForPoints,
   computeGlobePanelOffset,
+  computeGlobeScaleForHeightChange,
   getAvailableScreenRect,
   type MapBox,
 } from '../utils/cameraFraming';
@@ -49,7 +51,7 @@ const MAX_FLAT_ZOOM = 40;
 const MAX_FLAT_FOCUS_ZOOM = 18;
 const DEFAULT_GLOBE_ROTATION: [number, number] = [-12, -24];
 const MIN_GLOBE_SCALE = 220;
-const MAX_GLOBE_SCALE = 5600;
+const MAX_GLOBE_SCALE = 7600;
 
 function getWindowViewport(fallbackWidth: number, fallbackHeight: number) {
   if (typeof window === 'undefined') {
@@ -163,6 +165,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const svgRef = useRef<SVGSVGElement | null>(null);
   const zoomBehaviorRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
   const transformRef = useRef<ZoomTransform>(initialFlatTransformRef.current);
+  const flatTransformTargetRef = useRef<ZoomTransform | null>(null);
   const zoomStartTransformRef = useRef<ZoomTransform>(initialFlatTransformRef.current);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const svgPointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -189,8 +192,25 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const [isAnimatingGlobe, setIsAnimatingGlobe] = useState(false);
   const globeRotationRef = useRef<[number, number]>(DEFAULT_GLOBE_ROTATION);
   const globeScaleRef = useRef<number>(initialGlobeScaleRef.current);
+  const globeScaleTargetRef = useRef<number | null>(null);
+  const globeScaleAnimActiveRef = useRef(false);
   const globeOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const globeOffsetFrameRef = useRef<number | null>(null);
+  const lastGlobePanelLayoutRef = useRef<{
+    sidePanelOpen: boolean;
+    leftDrawerOpen: boolean;
+    mobileBottomOccupied: number;
+    wasSmallViewport: boolean;
+    wasGlobe: boolean;
+    selectionKey: string;
+  }>({
+    sidePanelOpen: false,
+    leftDrawerOpen: false,
+    mobileBottomOccupied: 0,
+    wasSmallViewport: false,
+    wasGlobe: false,
+    selectionKey: '',
+  });
 
   const globeDragSessionRef = useRef<{
     pointerId: number;
@@ -260,6 +280,9 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       window.cancelAnimationFrame(animationFrameRef.current);
       animationFrameRef.current = null;
     }
+    flatTransformTargetRef.current = null;
+    globeScaleTargetRef.current = null;
+    globeScaleAnimActiveRef.current = false;
     setIsAnimatingFlat(false);
     setIsAnimatingGlobe(false);
   }, []);
@@ -281,10 +304,12 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   }, [cancelLongPress, cancelTransformAnimation]);
 
   // Smoothly shift the 3D globe into the open space between panels (left drawer / right Side Panel / mobile bottom sheet)
+  // and dynamically adapt globe zoom on small-width screens when the bottom panel collapses, expands, or closes.
   const isSidePanelVisible =
     panelOpen && selectedCountries.length > 0 && effectivePanelMode === 'side-panel';
   const isLeftDrawerOpen = allTripsOpen || settingsOpen;
   const activeMobileBottomOccupied = isSmallViewport && isSidePanelVisible ? mobilePanelHeight : 0;
+  const selectionKey = selectedCountryCodes.join(',');
 
   useEffect(() => {
     const cancelOffsetAnim = () => {
@@ -292,26 +317,75 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         window.cancelAnimationFrame(globeOffsetFrameRef.current);
         globeOffsetFrameRef.current = null;
       }
+      globeScaleAnimActiveRef.current = false;
+    };
+
+    const getViewport = () => {
+      const rect = svgRef.current?.getBoundingClientRect();
+      return {
+        width: rect && rect.width > 0 ? rect.width : window.innerWidth || activeMap.width,
+        height: rect && rect.height > 0 ? rect.height : window.innerHeight || activeMap.height,
+      };
     };
 
     const computeTarget = () => {
       if (!isGlobe || (!isSidePanelVisible && !isLeftDrawerOpen)) return { x: 0, y: 0 };
-      const rect = svgRef.current?.getBoundingClientRect();
-      const viewport = {
-        width: rect && rect.width > 0 ? rect.width : window.innerWidth || activeMap.width,
-        height: rect && rect.height > 0 ? rect.height : window.innerHeight || activeMap.height,
-      };
-      return computeGlobePanelOffset(activeMap.width, activeMap.height, viewport, {
+      return computeGlobePanelOffset(activeMap.width, activeMap.height, getViewport(), {
         sidePanelVisible: isSidePanelVisible,
         allTripsOpen: isLeftDrawerOpen,
         mobileBottomOccupied: activeMobileBottomOccupied,
       });
     };
 
-    const animateOffsetTo = (target: { x: number; y: number }, animate: boolean) => {
+    const prevLayout = lastGlobePanelLayoutRef.current;
+    const nextLayout = {
+      sidePanelOpen: isSidePanelVisible,
+      leftDrawerOpen: isLeftDrawerOpen,
+      mobileBottomOccupied: activeMobileBottomOccupied,
+      wasSmallViewport: isSmallViewport,
+      wasGlobe: isGlobe,
+      selectionKey,
+    };
+    lastGlobePanelLayoutRef.current = nextLayout;
+
+    let targetScale: number | null = null;
+    if (
+      isGlobe &&
+      prevLayout.wasGlobe &&
+      isSmallViewport &&
+      prevLayout.wasSmallViewport &&
+      prevLayout.sidePanelOpen &&
+      (!nextLayout.sidePanelOpen || prevLayout.selectionKey === nextLayout.selectionKey)
+    ) {
+      const baseScale = globeScaleTargetRef.current ?? globeScaleRef.current;
+      targetScale = computeGlobeScaleForHeightChange(
+        baseScale,
+        getViewport(),
+        prevLayout,
+        nextLayout,
+        MIN_GLOBE_SCALE,
+        MAX_GLOBE_SCALE,
+      );
+      if (targetScale !== null && animationFrameRef.current !== null) {
+        // Focus rotation is still in flight — seamlessly redirect its scale target without canceling rotation
+        globeScaleTargetRef.current = targetScale;
+        targetScale = null;
+      }
+    }
+
+    const animateOffsetTo = (
+      target: { x: number; y: number },
+      nextScale: number | null,
+      animate: boolean,
+    ) => {
       cancelOffsetAnim();
       const start = globeOffsetRef.current;
-      if (Math.abs(target.x - start.x) < 0.5 && Math.abs(target.y - start.y) < 0.5) {
+      const startScale = globeScaleRef.current;
+      const hasOffsetDelta =
+        Math.abs(target.x - start.x) >= 0.5 || Math.abs(target.y - start.y) >= 0.5;
+      const hasScaleDelta = nextScale !== null && Math.abs(nextScale - startScale) >= 0.5;
+
+      if (!hasOffsetDelta && !hasScaleDelta) {
         globeOffsetRef.current = target;
         setGlobeOffset(target);
         return;
@@ -324,37 +398,50 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       if (!animate || prefersReduced || typeof window.requestAnimationFrame !== 'function') {
         globeOffsetRef.current = target;
         setGlobeOffset(target);
+        if (hasScaleDelta && nextScale !== null) {
+          globeScaleRef.current = nextScale;
+          setGlobeScale(nextScale);
+        }
         return;
       }
 
       const duration = 680;
       let startTime: number | null = null;
+      globeScaleAnimActiveRef.current = hasScaleDelta;
 
       const step = (now: number) => {
         if (startTime === null) startTime = now;
         const rawT = Math.max(0, Math.min(1, (now - startTime) / duration));
         const ease = 1 - Math.pow(1 - rawT, 3);
-        const cur = {
-          x: start.x + (target.x - start.x) * ease,
-          y: start.y + (target.y - start.y) * ease,
-        };
-        globeOffsetRef.current = cur;
-        setGlobeOffset(cur);
+        if (hasOffsetDelta) {
+          const cur = {
+            x: start.x + (target.x - start.x) * ease,
+            y: start.y + (target.y - start.y) * ease,
+          };
+          globeOffsetRef.current = cur;
+          setGlobeOffset(cur);
+        }
+        if (hasScaleDelta && nextScale !== null && globeScaleAnimActiveRef.current) {
+          const curScale = startScale + (nextScale - startScale) * ease;
+          globeScaleRef.current = curScale;
+          setGlobeScale(curScale);
+        }
 
         if (rawT < 1) {
           globeOffsetFrameRef.current = window.requestAnimationFrame(step);
         } else {
           globeOffsetFrameRef.current = null;
+          globeScaleAnimActiveRef.current = false;
         }
       };
 
       globeOffsetFrameRef.current = window.requestAnimationFrame(step);
     };
 
-    animateOffsetTo(computeTarget(), isGlobe);
+    animateOffsetTo(computeTarget(), targetScale, isGlobe);
 
     const onResize = () => {
-      animateOffsetTo(computeTarget(), false);
+      animateOffsetTo(computeTarget(), null, false);
     };
     window.addEventListener('resize', onResize);
     return () => {
@@ -368,6 +455,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     isGlobe,
     isLeftDrawerOpen,
     isSidePanelVisible,
+    isSmallViewport,
+    selectionKey,
   ]);
 
   // Clear hover pill cleanly when switching projections
@@ -815,6 +904,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       }
 
       const start = transformRef.current;
+      flatTransformTargetRef.current = next;
       let startTime: number | null = null;
       setIsAnimatingFlat(true);
 
@@ -822,9 +912,13 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         if (startTime === null) startTime = now;
         const rawT = Math.max(0, Math.min(1, (now - startTime) / duration));
         const ease = 1 - Math.pow(1 - rawT, 3);
+        const activeTarget = flatTransformTargetRef.current ?? next;
         const cur = zoomIdentity
-          .translate(start.x + (next.x - start.x) * ease, start.y + (next.y - start.y) * ease)
-          .scale(start.k + (next.k - start.k) * ease);
+          .translate(
+            start.x + (activeTarget.x - start.x) * ease,
+            start.y + (activeTarget.y - start.y) * ease,
+          )
+          .scale(start.k + (activeTarget.k - start.k) * ease);
 
         transformRef.current = cur;
         setTransform(cur);
@@ -834,6 +928,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           animationFrameRef.current = window.requestAnimationFrame(step);
         } else {
           animationFrameRef.current = null;
+          flatTransformTargetRef.current = null;
           setIsAnimatingFlat(false);
         }
       };
@@ -863,7 +958,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       const startScale = globeScaleRef.current;
       const deltaLon = (((targetRotation[0] - startLon + 540) % 360) + 360) % 360 - 180;
       const deltaLat = targetRotation[1] - startLat;
-      const deltaScale = targetScale - startScale;
+      globeScaleTargetRef.current = targetScale;
 
       let startTime: number | null = null;
       const isRotating = Math.abs(deltaLon) > 0.01 || Math.abs(deltaLat) > 0.01;
@@ -883,7 +978,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           globeRotationRef.current = nextRot;
           setGlobeRotation(nextRot);
         }
-        const nextScale = startScale + deltaScale * ease;
+        const activeTargetScale = globeScaleTargetRef.current ?? targetScale;
+        const nextScale = startScale + (activeTargetScale - startScale) * ease;
         globeScaleRef.current = nextScale;
         setGlobeScale(nextScale);
 
@@ -891,6 +987,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           animationFrameRef.current = window.requestAnimationFrame(step);
         } else {
           animationFrameRef.current = null;
+          globeScaleTargetRef.current = null;
           if (isRotating) {
             setIsAnimatingGlobe(false);
           }
@@ -989,9 +1086,20 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         .filter((c): c is ProjectedCountry => Boolean(c));
       if (frameItems.length === 0) return null;
 
+      const rect = svgRef.current?.getBoundingClientRect();
+      const viewport = {
+        width: rect && rect.width > 0 ? rect.width : window.innerWidth || worldMap.width,
+        height: rect && rect.height > 0 ? rect.height : window.innerHeight || worldMap.height,
+      };
+      const sidePanelOpen = effectivePanelMode === 'side-panel';
+      const leftDrawerOpen = isLeftDrawerOpen;
+      const isSameSelection = isSidePanelVisible && countryCodes.join(',') === selectionKey;
+      const mobileBottomOccupied = isSmallViewport && isSameSelection ? mobilePanelHeight : 0;
+
       if (isGlobe) {
         const points: Array<[number, number]> = [];
-        if (frameItems.length === 1) {
+        const includeBoundsCorners = frameItems.length > 1 || isSmallViewport;
+        if (!includeBoundsCorners) {
           points.push(frameItems[0].geoCentroid);
         } else {
           for (const item of frameItems) {
@@ -1014,13 +1122,25 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
             points.push([stop.lon, stop.lat]);
           }
         }
+        const effectiveBaseScale = computeGlobeFocusBaseScale(
+          worldMap.width,
+          worldMap.height,
+          viewport,
+          { sidePanelOpen, leftDrawerOpen, mobileBottomOccupied },
+          BASE_GLOBE_SCALE,
+        );
         const fallbackArea = frameItems.length === 1 ? frameItems[0].area : 2500;
+        const globeFillRatio = isSmallViewport ? (frameItems.length > 1 ? 0.64 : 0.6) : 0.58;
         const target = computeGlobeFocusForPoints(
           points,
-          BASE_GLOBE_SCALE,
+          effectiveBaseScale,
           MIN_GLOBE_SCALE,
           MAX_GLOBE_SCALE,
           fallbackArea,
+          {
+            fillRatio: globeFillRatio,
+            anchorCenter: frameItems.length === 1 ? frameItems[0].geoCentroid : undefined,
+          },
         );
         animateGlobeTo(target.rotation, target.scale, duration);
         return null;
@@ -1053,16 +1173,13 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       }
 
       const targetBox: MapBox = { minX, minY, maxX, maxY };
-      const fillRatio = frameItems.length > 1 ? 0.66 : 0.64;
-
-      const rect = svgRef.current?.getBoundingClientRect();
-      const viewport = {
-        width: rect && rect.width > 0 ? rect.width : window.innerWidth || worldMap.width,
-        height: rect && rect.height > 0 ? rect.height : window.innerHeight || worldMap.height,
-      };
-      const sidePanelOpen = effectivePanelMode === 'side-panel';
-      const leftDrawerOpen = isLeftDrawerOpen;
-      const mobileBottomOccupied = isSmallViewport ? mobilePanelHeight : 0;
+      const fillRatio = isSmallViewport
+        ? frameItems.length > 1
+          ? 0.82
+          : 0.8
+        : frameItems.length > 1
+          ? 0.66
+          : 0.64;
 
       const next = computeFlatFocusTransform({
         mapWidth: worldMap.width,
@@ -1074,7 +1191,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         targetBox,
         fillRatio,
         minScale: 1,
-        maxScale: MAX_FLAT_FOCUS_ZOOM,
+        maxScale: isSmallViewport ? MAX_FLAT_ZOOM : MAX_FLAT_FOCUS_ZOOM,
       });
 
       lastFlatPanelLayoutRef.current = { sidePanelOpen, leftDrawerOpen, mobileBottomOccupied };
@@ -1087,8 +1204,10 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       effectivePanelMode,
       isGlobe,
       isLeftDrawerOpen,
+      isSidePanelVisible,
       isSmallViewport,
       mobilePanelHeight,
+      selectionKey,
       trips,
       worldMap,
     ],
@@ -1128,6 +1247,16 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     const deltaSvgY = (nextAvail.centerY - prevAvail.centerY) / fitScale;
 
     if (Math.abs(deltaSvgX) < 1.5 && Math.abs(deltaSvgY) < 1.5) return;
+
+    if (animationFrameRef.current !== null && flatTransformTargetRef.current !== null) {
+      // A focus/zoom animation is already in flight — shift its destination cleanly
+      // without canceling the zoom (e.g. when mobile bottom-sheet height measures on mount).
+      const target = flatTransformTargetRef.current;
+      flatTransformTargetRef.current = zoomIdentity
+        .translate(target.x + deltaSvgX, target.y + deltaSvgY)
+        .scale(target.k);
+      return;
+    }
 
     const cur = transformRef.current;
     const shifted = zoomIdentity

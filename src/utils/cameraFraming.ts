@@ -197,8 +197,39 @@ export interface GlobeFocusTarget {
   scale: number;
 }
 
+export interface GlobeFocusOptions {
+  /** Fraction of `baseScale` the target angular radius should fill (default 0.58). */
+  fillRatio?: number;
+  /** Optional fixed geographic center [lon, lat] (e.g. a single country's true centroid). */
+  anchorCenter?: [number, number];
+}
+
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
+
+/**
+ * Computes the effective orthographic base radius (in SVG viewBox units) for globe focus framing.
+ * On desktop, keeps `defaultBaseScale`; on small-width screens (< 640px), converts the available
+ * screen box into SVG units so selected countries and trip itineraries zoom tightly to fill the
+ * mobile viewport instead of shrinking by the narrow `fitScale`.
+ */
+export function computeGlobeFocusBaseScale(
+  mapWidth: number,
+  mapHeight: number,
+  viewport: ViewportRect,
+  panels: PanelLayoutState,
+  defaultBaseScale: number,
+): number {
+  if (viewport.width <= 0 || viewport.height <= 0 || viewport.width >= SIDE_PANEL_BREAKPOINT) {
+    return defaultBaseScale;
+  }
+  const fitScale = Math.min(viewport.width / mapWidth, viewport.height / mapHeight);
+  if (fitScale <= 0) return defaultBaseScale;
+
+  const avail = getAvailableScreenRect(viewport, panels);
+  const availRadiusSvg = Math.min(avail.width, avail.height) / (2 * fitScale);
+  return Math.max(defaultBaseScale, availRadiusSvg);
+}
 
 /**
  * Computes the spherical centroid (via 3D unit-vector mean, antimeridian-safe) and an
@@ -211,28 +242,42 @@ export function computeGlobeFocusForPoints(
   minScale: number,
   maxScale: number,
   fallbackArea = 1000,
+  options?: GlobeFocusOptions,
 ): GlobeFocusTarget {
   if (points.length === 0) {
     return { rotation: [-12, -16], scale: baseScale };
   }
 
-  // Average 3D unit vectors so routes crossing the antimeridian average cleanly
-  let sx = 0;
-  let sy = 0;
-  let sz = 0;
-  for (const [lon, lat] of points) {
-    const lonRad = lon * DEG_TO_RAD;
-    const latRad = lat * DEG_TO_RAD;
-    const cosLat = Math.cos(latRad);
-    sx += cosLat * Math.cos(lonRad);
-    sy += cosLat * Math.sin(lonRad);
-    sz += Math.sin(latRad);
-  }
+  let cx: number;
+  let cy: number;
+  let cz: number;
 
-  const norm = Math.hypot(sx, sy, sz) || 1;
-  const cx = sx / norm;
-  const cy = sy / norm;
-  const cz = sz / norm;
+  if (options?.anchorCenter) {
+    const lonRad = options.anchorCenter[0] * DEG_TO_RAD;
+    const latRad = options.anchorCenter[1] * DEG_TO_RAD;
+    const cosLat = Math.cos(latRad);
+    cx = cosLat * Math.cos(lonRad);
+    cy = cosLat * Math.sin(lonRad);
+    cz = Math.sin(latRad);
+  } else {
+    // Average 3D unit vectors so routes crossing the antimeridian average cleanly
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    for (const [lon, lat] of points) {
+      const lonRad = lon * DEG_TO_RAD;
+      const latRad = lat * DEG_TO_RAD;
+      const cosLat = Math.cos(latRad);
+      sx += cosLat * Math.cos(lonRad);
+      sy += cosLat * Math.sin(lonRad);
+      sz += Math.sin(latRad);
+    }
+
+    const norm = Math.hypot(sx, sy, sz) || 1;
+    cx = sx / norm;
+    cy = sy / norm;
+    cz = sz / norm;
+  }
 
   const centerLon = Math.atan2(cy, cx) * RAD_TO_DEG;
   const centerLat = Math.asin(Math.max(-1, Math.min(1, cz))) * RAD_TO_DEG;
@@ -272,10 +317,11 @@ export function computeGlobeFocusForPoints(
   }
 
   // Projected radius on an orthographic sphere of scale S is S * sin(maxAngle).
-  // Aim for the itinerary radius to occupy ~58% of the base globe radius.
+  // Aim for the framed radius to occupy `fillRatio` (default ~58%) of `baseScale`.
+  const fillRatio = options?.fillRatio ?? 0.58;
   const sinAngle = Math.sin(Math.min(maxAngle, Math.PI / 2.2));
   const desiredScale =
-    sinAngle > 0.02 ? (baseScale * 0.58) / sinAngle : maxScale * 0.65;
+    sinAngle > 0.02 ? (baseScale * fillRatio) / sinAngle : maxScale * 0.65;
 
   return {
     rotation: [normLon, -clampedLat],
@@ -398,4 +444,34 @@ export function computeDefaultGlobeScale(
   // Rendered pole-to-pole diameter = 2 * globeScale * fitScale
   const desiredScale = (safeH * targetHeightFill) / (2 * fitScale);
   return Math.max(minScale, Math.min(maxScale, desiredScale));
+}
+
+/**
+ * Dynamically adapts the 3D globe zoom scale on small-width devices (< 640px) whenever
+ * the available height above the bottom-sheet Side Panel changes (e.g. collapsing,
+ * expanding, or closing the panel), scaling proportionally to the newly available height.
+ */
+export function computeGlobeScaleForHeightChange(
+  currentScale: number,
+  viewport: ViewportRect,
+  prevPanels: PanelLayoutState,
+  nextPanels: PanelLayoutState,
+  minScale: number,
+  maxScale: number,
+): number | null {
+  if (viewport.width <= 0 || viewport.height <= 0 || viewport.width >= SIDE_PANEL_BREAKPOINT) {
+    return null;
+  }
+
+  const prevAvail = getAvailableScreenRect(viewport, prevPanels);
+  const nextAvail = getAvailableScreenRect(viewport, nextPanels);
+  if (prevAvail.height <= 0 || nextAvail.height <= 0) return null;
+
+  if (Math.abs(nextAvail.height - prevAvail.height) < 12) {
+    return null;
+  }
+
+  const ratio = nextAvail.height / prevAvail.height;
+  const target = Math.max(minScale, Math.min(maxScale, currentScale * ratio));
+  return Math.abs(target - currentScale) >= 1 ? target : null;
 }
