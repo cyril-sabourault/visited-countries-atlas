@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeDefaultFlatTransform,
+  computeDefaultGlobeScale,
   computeFlatFocusTransform,
   computeGlobeFocusForPoints,
   computeGlobePanelOffset,
@@ -223,5 +225,50 @@ describe('cameraFraming helpers', () => {
     expect(mobileExpanded.y).toBeLessThan(-200);
     expect(mobileCollapsed.x).toBe(0);
     expect(mobileCollapsed.y).toBeGreaterThan(mobileExpanded.y + 150);
+  });
+
+  it('computes dynamic default zoom for 2D map and 3D globe so north-to-south height fills ~84-86% across screen widths', () => {
+    const MAP_WIDTH = 1200;
+    const MAP_HEIGHT = 640;
+    const poleSpan = { minY: 40, maxY: 600 }; // 560 SVG units pole-to-pole
+
+    const desktopFlat = computeDefaultFlatTransform(
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      { width: 1440, height: 900 },
+      poleSpan,
+    );
+    const mobileFlat = computeDefaultFlatTransform(
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      { width: 390, height: 844 },
+      poleSpan,
+    );
+
+    // Narrow mobile screen zooms in much further than desktop so poles fill ~86% of viewport height
+    expect(mobileFlat.k).toBeGreaterThan(desktopFlat.k * 2.5);
+    const mobileFit = Math.min(390 / MAP_WIDTH, 844 / MAP_HEIGHT);
+    const renderedMobilePoleHeight = (poleSpan.maxY - poleSpan.minY) * mobileFlat.k * mobileFit;
+    expect(renderedMobilePoleHeight / 844).toBeCloseTo(0.86, 2);
+
+    // 3D Globe: pole-to-pole diameter (2 * scale * fitScale) fills ~84% of viewport height on both desktop & mobile
+    const desktopGlobe = computeDefaultGlobeScale(
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      { width: 1440, height: 900 },
+      220,
+      5600,
+    );
+    const mobileGlobe = computeDefaultGlobeScale(
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      { width: 390, height: 844 },
+      220,
+      5600,
+    );
+    expect(mobileGlobe).toBeGreaterThan(desktopGlobe * 2.5);
+    expect((2 * mobileGlobe * mobileFit) / 844).toBeCloseTo(0.84, 2);
+    const desktopFit = Math.min(1440 / MAP_WIDTH, 900 / MAP_HEIGHT);
+    expect((2 * desktopGlobe * desktopFit) / 900).toBeCloseTo(0.84, 2);
   });
 });

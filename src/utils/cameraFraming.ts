@@ -343,3 +343,59 @@ export function computeGlobePanelOffset(
 
   return { x: 0, y: 0 };
 }
+
+/**
+ * Computes the starting / reset Flat 2D zoom transform dynamically from the viewport
+ * dimensions so the map fills most of the viewport height north-to-south pole
+ * (`targetHeightFill`, default ~86%), even when narrow screens crop west-to-east.
+ */
+export function computeDefaultFlatTransform(
+  mapWidth: number,
+  mapHeight: number,
+  viewport: ViewportRect,
+  contentVerticalSpan?: { minY: number; maxY: number },
+  maxScale = 40,
+  targetHeightFill = 0.86,
+): ZoomTransform {
+  const safeW = viewport.width > 0 ? viewport.width : mapWidth;
+  const safeH = viewport.height > 0 ? viewport.height : mapHeight;
+  const fitScale = Math.min(safeW / mapWidth, safeH / mapHeight);
+
+  const minY = contentVerticalSpan ? contentVerticalSpan.minY : 28;
+  const maxY = contentVerticalSpan ? contentVerticalSpan.maxY : mapHeight - 28;
+  const contentHeight = Math.max(100, maxY - minY);
+  const contentCenterY = (minY + maxY) / 2;
+  // Slightly bias horizontal center toward Europe/Africa/Atlantic for balanced framing on narrow screens
+  const contentCenterX = mapWidth * 0.51;
+
+  const renderedHeightAtK1 = contentHeight * fitScale;
+  const rawK = renderedHeightAtK1 > 0 ? (safeH * targetHeightFill) / renderedHeightAtK1 : 1;
+  const k = Math.max(1, Math.min(maxScale, rawK));
+
+  return zoomIdentity
+    .translate(mapWidth / 2 - contentCenterX * k, mapHeight / 2 - contentCenterY * k)
+    .scale(k);
+}
+
+/**
+ * Computes the starting / reset 3D Globe scale dynamically from the viewport dimensions
+ * so the globe diameter fills most of the viewport height north-to-south pole
+ * (`targetHeightFill`, default ~84%), regardless of screen aspect ratio.
+ */
+export function computeDefaultGlobeScale(
+  mapWidth: number,
+  mapHeight: number,
+  viewport: ViewportRect,
+  minScale: number,
+  maxScale: number,
+  targetHeightFill = 0.84,
+): number {
+  const safeW = viewport.width > 0 ? viewport.width : mapWidth;
+  const safeH = viewport.height > 0 ? viewport.height : mapHeight;
+  const fitScale = Math.min(safeW / mapWidth, safeH / mapHeight);
+  if (fitScale <= 0) return minScale;
+
+  // Rendered pole-to-pole diameter = 2 * globeScale * fitScale
+  const desiredScale = (safeH * targetHeightFill) / (2 * fitScale);
+  return Math.max(minScale, Math.min(maxScale, desiredScale));
+}

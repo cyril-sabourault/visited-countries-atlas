@@ -19,6 +19,8 @@ import {
 } from '../map/worldData';
 import { useAtlas } from '../state/AtlasContext';
 import {
+  computeDefaultFlatTransform,
+  computeDefaultGlobeScale,
   computeFlatFocusTransform,
   computeGlobeFocusForPoints,
   computeGlobePanelOffset,
@@ -45,10 +47,19 @@ const FOCUS_ANIMATION_MS = 900;
 const RESET_ANIMATION_MS = 850;
 const MAX_FLAT_ZOOM = 40;
 const MAX_FLAT_FOCUS_ZOOM = 18;
-const DEFAULT_TRANSFORM = zoomIdentity.translate(-238, -76).scale(1.3);
 const DEFAULT_GLOBE_ROTATION: [number, number] = [-12, -24];
 const MIN_GLOBE_SCALE = 220;
 const MAX_GLOBE_SCALE = 5600;
+
+function getWindowViewport(fallbackWidth: number, fallbackHeight: number) {
+  if (typeof window === 'undefined') {
+    return { width: fallbackWidth, height: fallbackHeight };
+  }
+  return {
+    width: window.innerWidth > 0 ? window.innerWidth : fallbackWidth,
+    height: window.innerHeight > 0 ? window.innerHeight : fallbackHeight,
+  };
+}
 
 function clampLatitude(lat: number): number {
   return Math.max(-75, Math.min(75, lat));
@@ -86,10 +97,73 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const isSmallViewport = useIsSmallViewport();
   const effectivePanelMode = isSmallViewport ? 'side-panel' : preferences.panelMode;
 
+  const poleVerticalSpan = useMemo(() => {
+    const north = worldMap.projectPoint(0, 89.9);
+    const south = worldMap.projectPoint(0, -89.9);
+    if (north && south && Math.abs(south[1] - north[1]) > 100) {
+      return {
+        minY: Math.min(north[1], south[1]),
+        maxY: Math.max(north[1], south[1]),
+      };
+    }
+    return { minY: 28, maxY: worldMap.height - 28 };
+  }, [worldMap]);
+
+  const computeInitialFlatTransform = useCallback(() => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    const viewport =
+      rect && rect.width > 0 && rect.height > 0
+        ? { width: rect.width, height: rect.height }
+        : getWindowViewport(worldMap.width, worldMap.height);
+    return computeDefaultFlatTransform(
+      worldMap.width,
+      worldMap.height,
+      viewport,
+      poleVerticalSpan,
+      MAX_FLAT_ZOOM,
+    );
+  }, [poleVerticalSpan, worldMap.height, worldMap.width]);
+
+  const computeInitialGlobeScale = useCallback(() => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    const viewport =
+      rect && rect.width > 0 && rect.height > 0
+        ? { width: rect.width, height: rect.height }
+        : getWindowViewport(worldMap.width, worldMap.height);
+    return computeDefaultGlobeScale(
+      worldMap.width,
+      worldMap.height,
+      viewport,
+      MIN_GLOBE_SCALE,
+      MAX_GLOBE_SCALE,
+    );
+  }, [worldMap.height, worldMap.width]);
+
+  const initialFlatTransformRef = useRef<ZoomTransform | null>(null);
+  if (initialFlatTransformRef.current === null) {
+    initialFlatTransformRef.current = computeDefaultFlatTransform(
+      worldMap.width,
+      worldMap.height,
+      getWindowViewport(worldMap.width, worldMap.height),
+      poleVerticalSpan,
+      MAX_FLAT_ZOOM,
+    );
+  }
+  const initialGlobeScaleRef = useRef<number | null>(null);
+  if (initialGlobeScaleRef.current === null) {
+    initialGlobeScaleRef.current = computeDefaultGlobeScale(
+      worldMap.width,
+      worldMap.height,
+      getWindowViewport(worldMap.width, worldMap.height),
+      MIN_GLOBE_SCALE,
+      MAX_GLOBE_SCALE,
+    );
+  }
+
   const svgRef = useRef<SVGSVGElement | null>(null);
   const zoomBehaviorRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
-  const transformRef = useRef<ZoomTransform>(DEFAULT_TRANSFORM);
-  const zoomStartTransformRef = useRef<ZoomTransform>(DEFAULT_TRANSFORM);
+  const transformRef = useRef<ZoomTransform>(initialFlatTransformRef.current);
+  const zoomStartTransformRef = useRef<ZoomTransform>(initialFlatTransformRef.current);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const svgPointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const didPanDuringGestureRef = useRef(false);
@@ -103,18 +177,18 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   }>({ sidePanelOpen: false, leftDrawerOpen: false, mobileBottomOccupied: 0 });
 
   // Flat 2D pan/zoom state
-  const [transform, setTransform] = useState<ZoomTransform>(DEFAULT_TRANSFORM);
+  const [transform, setTransform] = useState<ZoomTransform>(() => initialFlatTransformRef.current!);
   const [isPanning, setIsPanning] = useState(false);
   const [isAnimatingFlat, setIsAnimatingFlat] = useState(false);
 
   // 3D Globe rotation, scale & panel-avoidance offset state
   const [globeRotation, setGlobeRotation] = useState<[number, number]>(DEFAULT_GLOBE_ROTATION);
-  const [globeScale, setGlobeScale] = useState<number>(BASE_GLOBE_SCALE);
+  const [globeScale, setGlobeScale] = useState<number>(() => initialGlobeScaleRef.current!);
   const [globeOffset, setGlobeOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isSpinning, setIsSpinning] = useState(false);
   const [isAnimatingGlobe, setIsAnimatingGlobe] = useState(false);
   const globeRotationRef = useRef<[number, number]>(DEFAULT_GLOBE_ROTATION);
-  const globeScaleRef = useRef<number>(BASE_GLOBE_SCALE);
+  const globeScaleRef = useRef<number>(initialGlobeScaleRef.current);
   const globeOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const globeOffsetFrameRef = useRef<number | null>(null);
   globeRotationRef.current = globeRotation;
@@ -736,13 +810,21 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       },
       resetView: () => {
         if (isGlobe) {
-          animateGlobeTo(DEFAULT_GLOBE_ROTATION, BASE_GLOBE_SCALE, RESET_ANIMATION_MS);
+          animateGlobeTo(DEFAULT_GLOBE_ROTATION, computeInitialGlobeScale(), RESET_ANIMATION_MS);
           return;
         }
-        applyTransform(DEFAULT_TRANSFORM, true, RESET_ANIMATION_MS);
+        applyTransform(computeInitialFlatTransform(), true, RESET_ANIMATION_MS);
       },
     }),
-    [animateGlobeTo, applyTransform, isGlobe, worldMap.height, worldMap.width],
+    [
+      animateGlobeTo,
+      applyTransform,
+      computeInitialFlatTransform,
+      computeInitialGlobeScale,
+      isGlobe,
+      worldMap.height,
+      worldMap.width,
+    ],
   );
 
   // Smoothly center & zoom on selected country(ies). When registered trips include stopovers,
