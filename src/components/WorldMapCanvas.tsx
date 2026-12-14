@@ -63,7 +63,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     startMultiSelect,
     updateAnchorBounds,
     requestDismissPopover,
-    dismissPanelOnMapMove,
   } = useAtlas();
 
   const isGlobe = preferences.mapProjection === 'globe';
@@ -78,9 +77,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
   const animationFrameRef = useRef<number | null>(null);
-
-  const dismissOnMoveRef = useRef(dismissPanelOnMapMove);
-  dismissOnMoveRef.current = dismissPanelOnMapMove;
 
   // Flat 2D pan/zoom state
   const [transform, setTransform] = useState<ZoomTransform>(DEFAULT_TRANSFORM);
@@ -356,7 +352,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
               didPanDuringGestureRef.current = true;
             }
             cancelLongPress();
-            dismissOnMoveRef.current();
           }
         }
       })
@@ -394,7 +389,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           setGlobeScale(globeScaleRef.current);
         });
       }
-      dismissOnMoveRef.current();
     };
 
     const onWindowPointerMove = (e: PointerEvent) => {
@@ -413,7 +407,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         cancelLongPress();
         setIsSpinning(true);
         setHoverPill(null);
-        dismissOnMoveRef.current();
       }
 
       const sensitivity = (0.32 * BASE_GLOBE_SCALE) / globeScaleRef.current;
@@ -896,22 +889,22 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       >
         <defs>
           <radialGradient id="globe-ocean-gradient" cx="38%" cy="30%" r="70%">
-            <stop offset="0%" stopColor="#FCFBF6" />
-            <stop offset="68%" stopColor="#EFEBE0" />
-            <stop offset="100%" stopColor="#DFD9C9" />
+            <stop offset="0%" stopColor="var(--color-globe-highlight)" />
+            <stop offset="68%" stopColor="var(--color-globe-mid)" />
+            <stop offset="100%" stopColor="var(--color-globe-edge)" />
           </radialGradient>
           <radialGradient id="globe-shadow-gradient" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#1D2420" stopOpacity="0.16" />
-            <stop offset="65%" stopColor="#1D2420" stopOpacity="0.06" />
-            <stop offset="100%" stopColor="#1D2420" stopOpacity="0" />
+            <stop offset="0%" stopColor="var(--color-shadow-flood)" stopOpacity="0.22" />
+            <stop offset="65%" stopColor="var(--color-shadow-flood)" stopOpacity="0.08" />
+            <stop offset="100%" stopColor="var(--color-shadow-flood)" stopOpacity="0" />
           </radialGradient>
           <filter id="country-lift-shadow" x="-18%" y="-18%" width="136%" height="145%">
             <feDropShadow
               dx="0"
               dy="3.5"
               stdDeviation="3.2"
-              floodColor="#1D2420"
-              floodOpacity="0.22"
+              floodColor="var(--color-shadow-flood)"
+              floodOpacity="0.28"
             />
           </filter>
           <filter id="country-selected-shadow" x="-15%" y="-15%" width="130%" height="135%">
@@ -919,8 +912,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
               dx="0"
               dy="2"
               stdDeviation="2.2"
-              floodColor="#1D2420"
-              floodOpacity="0.16"
+              floodColor="var(--color-shadow-flood)"
+              floodOpacity="0.22"
             />
           </filter>
         </defs>
@@ -1028,7 +1021,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
                         d={route.pathD}
                         className="trip-route-casing"
                         fill="none"
-                        stroke="#FCFBF7"
+                        stroke="var(--color-route-casing)"
                         strokeWidth={4.5}
                         strokeLinecap="round"
                         strokeLinejoin="round"
@@ -1055,7 +1048,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
                         cy={y}
                         r={dotRadius}
                         fill={route.color}
-                        stroke="#FCFBF7"
+                        stroke="var(--color-route-casing)"
                         strokeWidth={dotStroke}
                       />
                       <text

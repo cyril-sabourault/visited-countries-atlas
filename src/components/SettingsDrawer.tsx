@@ -4,6 +4,7 @@ import type { MapProjectionMode, PanelMode, SyncStatus, TripRecord } from '../do
 import { useAtlas } from '../state/AtlasContext';
 import { parseAtlasImport, serializeAtlasExport } from '../storage/atlasStorage';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { ThemePillSwitch, useColorScheme } from './ThemePillSwitch';
 import { UserAvatar } from './UserAvatar';
 
 const PROJECTION_MODES: { value: MapProjectionMode; label: string; description: string }[] = [
@@ -88,9 +89,11 @@ export function SettingsDrawer() {
     replaceAllTrips,
   } = useAtlas();
   const headingId = useId();
+  const themeSwitchId = useId();
   const antarcticaId = useId();
   const importInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const { stored: storedTheme, isDark, toggle: toggleTheme } = useColorScheme();
 
   const [pendingAction, setPendingAction] = useState<PendingDataAction>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -372,6 +375,28 @@ export function SettingsDrawer() {
               )}
             </section>
           )}
+
+          <section className="settings-section" aria-labelledby="settings-appearance">
+            <div className="settings-section-heading-row">
+              <h3 id="settings-appearance" className="settings-section-title">
+                Appearance
+              </h3>
+              {authAvailable && (
+                <span className="settings-scope-pill">This device only</span>
+              )}
+            </div>
+
+            <div className="settings-toggle-row settings-theme-row">
+              <label htmlFor={themeSwitchId} className="settings-theme-label">
+                <span className="settings-toggle-title">Color Theme</span>
+                <span className="settings-toggle-desc">
+                  {isDark ? 'Darcula dark mode' : 'Light editorial atlas'}
+                  {storedTheme === null ? ' · Following system' : ''}
+                </span>
+              </label>
+              <ThemePillSwitch id={themeSwitchId} isDark={isDark} onToggle={toggleTheme} />
+            </div>
+          </section>
 
           <section className="settings-section" aria-labelledby="settings-map-display">
             <div className="settings-section-heading-row">

@@ -230,7 +230,7 @@ describe('Phase 2: Google Sign-In, Cloud Sync, Conflict Resolution & Account Lif
     expect(within(settings).getByText('alice@example.com')).toBeInTheDocument();
     expect(within(settings).getByText('Synced')).toBeInTheDocument();
     expect(within(settings).getByText('Synced to account')).toBeInTheDocument();
-    expect(within(settings).getByText('This device only')).toBeInTheDocument();
+    expect(within(settings).getAllByText('This device only').length).toBeGreaterThanOrEqual(2);
 
     // Live remote snapshot updates map & offline status immediately
     const remoteFrance = makeTrip({ id: 'remote-fra', countryCodes: ['FRA'], notes: 'Lyon' });

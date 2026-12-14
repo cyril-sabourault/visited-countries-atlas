@@ -6,7 +6,12 @@
   overflow: hidden;
   user-select: none;
   touch-action: none;
-  background: radial-gradient(circle at 50% 45%, #f7f4ec 0%, var(--color-ocean) 72%, #ece7db 100%);
+  background: radial-gradient(
+    circle at 50% 45%,
+    var(--color-ocean-center) 0%,
+    var(--color-ocean) 72%,
+    var(--color-ocean-edge) 100%
+  );
 }
 
 .map-svg {
@@ -34,7 +39,7 @@
   font-family: var(--font-sans);
   font-weight: 600;
   fill: var(--color-ink);
-  stroke: #fcfbf7;
+  stroke: var(--color-route-casing);
   stroke-width: 3px;
   stroke-linejoin: round;
   paint-order: stroke fill;
@@ -50,8 +55,8 @@
   z-index: 34;
   padding: 0.45rem 0.9rem;
   border-radius: var(--radius-pill);
-  background: var(--color-accent);
-  color: #fcfbf7;
+  background: var(--color-accent-solid);
+  color: var(--color-accent-ink);
   font-size: 0.8125rem;
   font-weight: 500;
   box-shadow: var(--shadow-hud);
@@ -64,21 +69,21 @@
 
 .map-sphere {
   fill: var(--color-ocean);
-  stroke: rgba(29, 36, 32, 0.08);
+  stroke: var(--color-sphere-stroke);
   stroke-width: 0.75;
   vector-effect: non-scaling-stroke;
 }
 
 .map-globe-sphere {
   fill: url(#globe-ocean-gradient);
-  stroke: rgba(29, 36, 32, 0.16);
+  stroke: var(--color-globe-stroke);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
 
 .map-graticule {
   fill: none;
-  stroke: rgba(29, 36, 32, 0.055);
+  stroke: var(--color-graticule-stroke);
   stroke-width: 0.55;
   vector-effect: non-scaling-stroke;
   pointer-events: none;
@@ -173,7 +178,7 @@
   gap: 0.45rem;
   padding: 0.35rem 0.7rem;
   border-radius: var(--radius-pill);
-  background: rgba(252, 251, 247, 0.95);
+  background: var(--color-surface-glass-strong);
   border: 1px solid var(--color-hairline);
   box-shadow: var(--shadow-hud);
   backdrop-filter: blur(8px);
@@ -208,7 +213,7 @@
   gap: 0.85rem;
   padding: 0.45rem 0.9rem;
   border-radius: var(--radius-pill);
-  background: rgba(252, 251, 247, 0.86);
+  background: var(--color-surface-glass-soft);
   border: 1px solid var(--color-hairline);
   box-shadow: var(--shadow-hud);
   backdrop-filter: blur(10px);
@@ -251,7 +256,7 @@
   gap: 2px;
   padding: 3px;
   border-radius: var(--radius-pill);
-  background: rgba(252, 251, 247, 0.9);
+  background: var(--color-surface-glass);
   border: 1px solid var(--color-hairline);
   box-shadow: var(--shadow-hud);
   backdrop-filter: blur(10px);
@@ -328,7 +333,7 @@
   gap: 2px;
   padding: 4px;
   border-radius: var(--radius-md);
-  background: rgba(252, 251, 247, 0.9);
+  background: var(--color-surface-glass);
   border: 1px solid var(--color-hairline);
   box-shadow: var(--shadow-hud);
   backdrop-filter: blur(10px);

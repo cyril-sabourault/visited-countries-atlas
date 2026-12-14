@@ -139,7 +139,7 @@
 
 .panel-side.is-dragging,
 .panel-popover.is-dragging {
-  box-shadow: 0 20px 44px rgba(29, 36, 32, 0.24), 0 4px 12px rgba(29, 36, 32, 0.1);
+  box-shadow: var(--shadow-drag);
 }
 
 .panel-header.is-collapsed {
@@ -345,14 +345,14 @@
 }
 
 .btn-danger-confirm {
-  background-color: #c4322b;
+  background-color: var(--color-danger-confirm);
   color: #ffffff;
-  border-color: #a82720;
+  border-color: var(--color-danger-confirm-border);
   font-weight: 600;
 }
 
 .btn-danger-confirm:hover {
-  background-color: #a3241e;
+  background-color: var(--color-danger-confirm-hover);
 }
 
 /* Native Confirm Delete Modal (<dialog>) */
@@ -403,7 +403,7 @@ dialog.confirm-modal:modal {
 dialog.confirm-modal::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background-color: rgba(29, 36, 32, 0.36);
+  background-color: var(--color-backdrop);
   backdrop-filter: blur(2px);
 }
 
@@ -450,7 +450,7 @@ dialog.confirm-modal::backdrop {
   height: 9px;
   border-radius: 50%;
   flex-shrink: 0;
-  box-shadow: 0 0 0 1.5px #fcfbf7;
+  box-shadow: 0 0 0 1.5px var(--color-route-casing);
 }
 
 .trip-route-chain {
@@ -692,7 +692,7 @@ dialog.confirm-modal::backdrop {
   padding: 0.65rem 0.75rem;
   border-radius: var(--radius-sm);
   background-color: var(--color-danger-soft);
-  border: 1px solid rgba(166, 61, 51, 0.22);
+  border: 1px solid var(--color-danger-border);
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
@@ -787,7 +787,7 @@ dialog.confirm-modal::backdrop {
 }
 
 .country-chip-remove:hover {
-  background-color: rgba(59, 110, 97, 0.2);
+  background-color: var(--color-accent-soft-strong);
 }
 
 .country-chip-more {
@@ -880,7 +880,7 @@ button.trip-country-pill:hover {
   max-width: min(760px, calc(100vw - 110px));
   padding: 0.65rem 0.9rem;
   border-radius: var(--radius-lg);
-  background: rgba(252, 251, 247, 0.96);
+  background: var(--color-surface-glass-strong);
   border: 1px solid var(--color-hairline-strong);
   box-shadow: var(--shadow-panel);
   backdrop-filter: blur(10px);
@@ -1164,7 +1164,7 @@ button.trip-country-pill:hover {
 
 .timeline-item-btn:hover {
   border-color: var(--color-accent);
-  background-color: #ffffff;
+  background-color: var(--color-accent-soft);
 }
 
 .timeline-item-top {
@@ -1340,11 +1340,11 @@ button.trip-country-pill:hover {
   justify-content: center;
   border-radius: 50%;
   overflow: hidden;
-  background-color: var(--color-accent);
-  color: #fcfbf7;
+  background-color: var(--color-accent-solid);
+  color: var(--color-accent-ink);
   font-weight: 600;
   flex-shrink: 0;
-  border: 1px solid rgba(29, 36, 32, 0.12);
+  border: 1px solid var(--color-hairline);
 }
 
 .user-avatar-sm {
@@ -1398,7 +1398,7 @@ button.trip-country-pill:hover {
 
 .settings-scope-pill.is-synced {
   background-color: var(--color-accent-soft);
-  border-color: rgba(59, 110, 97, 0.22);
+  border-color: var(--color-accent-border);
   color: var(--color-accent);
 }
 
@@ -1492,7 +1492,7 @@ button.trip-country-pill:hover {
   padding: 0.55rem 0.75rem;
   border-radius: var(--radius-sm);
   background-color: var(--color-danger-soft);
-  border: 1px solid rgba(166, 61, 51, 0.22);
+  border: 1px solid var(--color-danger-border);
   color: var(--color-danger);
   font-size: 0.8rem;
   line-height: 1.4;
@@ -1524,7 +1524,7 @@ dialog.conflict-modal {
 
 .conflict-count-pill.is-cloud {
   background-color: var(--color-accent-soft);
-  border-color: rgba(59, 110, 97, 0.22);
+  border-color: var(--color-accent-border);
   color: var(--color-accent);
 }
 
@@ -1559,11 +1559,11 @@ dialog.conflict-modal {
 }
 
 .conflict-option-btn.is-primary:hover:not(:disabled) {
-  background-color: rgba(59, 110, 97, 0.17);
+  background-color: var(--color-accent-soft-strong);
 }
 
 .conflict-option-btn.is-danger {
-  border-color: rgba(166, 61, 51, 0.35);
+  border-color: var(--color-danger-border);
 }
 
 .conflict-option-btn.is-danger:hover:not(:disabled) {
@@ -1599,4 +1599,86 @@ dialog.conflict-modal {
   display: flex;
   justify-content: flex-end;
   margin-top: 0.85rem;
+}
+
+/* ============================================================
+   Sun / Moon Theme Pill Switch (Light Editorial <-> Darcula Dark)
+   ============================================================ */
+.settings-theme-row {
+  align-items: center;
+  cursor: default;
+}
+
+.settings-theme-label {
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+}
+
+.theme-pill-switch {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  width: 64px;
+  height: 34px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-hairline-strong);
+  background-color: var(--color-surface-muted);
+  color: var(--color-ink-muted);
+  flex-shrink: 0;
+  transition: background-color var(--duration-normal) ease,
+    border-color var(--duration-normal) ease;
+}
+
+.theme-pill-switch:hover {
+  border-color: var(--color-accent);
+}
+
+.theme-pill-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-hairline);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  transition: transform var(--duration-normal) var(--ease-out-quart),
+    background-color var(--duration-normal) ease;
+}
+
+.theme-pill-switch.is-dark .theme-pill-thumb {
+  transform: translateX(30px);
+  background-color: #4b5055;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.theme-pill-icon {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  transition: color var(--duration-fast) ease;
+}
+
+.theme-pill-switch.is-light .theme-pill-icon.is-sun {
+  color: #c87b22;
+}
+
+.theme-pill-switch.is-dark .theme-pill-icon.is-moon {
+  color: #e8c97a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-pill-switch,
+  .theme-pill-thumb,
+  .theme-pill-icon {
+    transition: none;
+  }
 }

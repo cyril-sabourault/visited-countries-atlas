@@ -3,6 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      try {
+        var savedScheme = localStorage.getItem('world-atlas:color-scheme');
+        if (savedScheme === 'light' || savedScheme === 'dark') {
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.setAttribute('content', savedScheme);
+          document.documentElement.dataset.theme = savedScheme;
+        }
+      } catch (e) {}
+    </script>
     <title>World Atlas — Visited Countries</title>
     <link
       rel="icon"

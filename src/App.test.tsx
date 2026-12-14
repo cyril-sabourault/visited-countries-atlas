@@ -526,4 +526,39 @@ describe('World Atlas Phase 1 E2E flows', () => {
     await new Promise((r) => setTimeout(r, 40));
     expect(mainGroup.getAttribute('transform')).not.toBe(initialTransform);
   });
+
+  it('keeps the Side Panel open when zooming or panning the map', async () => {
+    const user = userEvent.setup();
+    const repo = createLocalStorageRepository(createMemoryStorage());
+    repo.save({
+      schemaVersion: 1,
+      trips: [],
+      preferences: { panelMode: 'side-panel', showAntarctica: false, mapProjection: 'flat' },
+    });
+
+    const { container } = render(<App repository={repo} />);
+
+    // Open France in Side Panel
+    await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+    expect(container.querySelector('.panel-side')).not.toBeNull();
+    expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+
+    // Wheel-zoom on the flat map -> Side Panel stays open
+    const svg = container.querySelector('svg.map-svg')!;
+    fireEvent.wheel(svg, { deltaY: -120 });
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+
+    // Switch to 3D Globe, wheel-zoom and drag-spin -> Side Panel stays open
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(within(screen.getByRole('dialog', { name: 'Settings' })).getByLabelText(/3D Globe/i));
+    await user.click(screen.getByRole('button', { name: 'Close Settings' }));
+
+    fireEvent.wheel(svg, { deltaY: -120 });
+    svg.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 300, clientY: 300 }));
+    window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, button: 0, clientX: 340, clientY: 310 }));
+    window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 340, clientY: 310 }));
+
+    expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+  });
 });

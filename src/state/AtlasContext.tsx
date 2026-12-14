@@ -107,7 +107,6 @@ interface AtlasContextValue {
   setDraftRoutePreview: (draft: DraftRoutePreview | null) => void;
   closeCountryPanel: () => void;
   requestDismissPopover: () => void;
-  dismissPanelOnMapMove: () => void;
   addTrip: (input: TripInput) => TripRecord;
   updateTrip: (tripId: string, patch: TripInput) => void;
   deleteTrip: (tripId: string) => void;
@@ -739,18 +738,6 @@ export function AtlasProvider({
     setPopoverDismissRequest((n) => n + 1);
   }, [mapPickMode, panelOpen, preferences.panelMode]);
 
-  const dismissPanelOnMapMove = useCallback(() => {
-    if (!panelOpen || panelDirty || mapPickMode !== null) return;
-    if (preferences.panelMode === 'side-panel') {
-      setPanelOpen(false);
-      if (!multiSelectActive) {
-        setSelectedCountryCodes([]);
-      }
-      setDraftRoutePreview(null);
-      setAnchorBounds(null);
-    }
-  }, [mapPickMode, multiSelectActive, panelDirty, panelOpen, preferences.panelMode]);
-
   const addTrip = useCallback(
     (input: TripInput): TripRecord => {
       const now = new Date().toISOString();
@@ -1012,7 +999,6 @@ export function AtlasProvider({
       setDraftRoutePreview,
       closeCountryPanel,
       requestDismissPopover,
-      dismissPanelOnMapMove,
       addTrip,
       updateTrip,
       deleteTrip,
@@ -1067,7 +1053,6 @@ export function AtlasProvider({
       updateAnchorBounds,
       closeCountryPanel,
       requestDismissPopover,
-      dismissPanelOnMapMove,
       addTrip,
       updateTrip,
       deleteTrip,

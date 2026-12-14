@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { AllTripsDrawer } from './components/AllTripsDrawer';
 import { CountryPanelContainer } from './components/CountryPanelContainer';
 import { MinimalCornerHUD } from './components/MinimalCornerHUD';
@@ -9,6 +9,11 @@ import { WorldMapCanvas, type WorldMapHandle } from './components/WorldMapCanvas
 import { AtlasProvider } from './state/AtlasContext';
 import type { AtlasRepository } from './storage/atlasStorage';
 import type { CloudSyncAdapter } from './storage/cloudSync';
+import {
+  applyColorSchemeToDocument,
+  COLOR_SCHEME_STORAGE_KEY,
+  readStoredColorScheme,
+} from './utils/theme';
 
 interface AppProps {
   repository?: AtlasRepository;
@@ -17,6 +22,17 @@ interface AppProps {
 
 function AtlasShell() {
   const mapRef = useRef<WorldMapHandle | null>(null);
+
+  useEffect(() => {
+    applyColorSchemeToDocument(readStoredColorScheme());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === COLOR_SCHEME_STORAGE_KEY) {
+        applyColorSchemeToDocument(readStoredColorScheme());
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   return (
     <main className="atlas-app">

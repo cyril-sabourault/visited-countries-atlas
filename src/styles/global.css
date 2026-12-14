@@ -76,12 +76,12 @@ button {
 }
 
 .btn-primary {
-  background-color: var(--color-accent);
-  color: #fcfbf7;
+  background-color: var(--color-accent-solid);
+  color: var(--color-accent-ink);
 }
 
 .btn-primary:hover {
-  background-color: var(--color-accent-hover);
+  background-color: var(--color-accent-solid-hover);
 }
 
 .btn-secondary {
@@ -105,12 +105,12 @@ button {
 }
 
 .btn-danger {
-  background-color: var(--color-danger);
-  color: #fcfbf7;
+  background-color: var(--color-danger-confirm);
+  color: #ffffff;
 }
 
 .btn-danger:hover {
-  background-color: var(--color-danger-hover);
+  background-color: var(--color-danger-confirm-hover);
 }
 
 .btn-danger-ghost {
