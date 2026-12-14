@@ -219,7 +219,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const activeMap = useMemo(() => {
     if (!isGlobe) return worldMap;
     return projectGlobeWorldMap(
-      preferences.showAntarctica,
+      true,
       globeRotation,
       BASE_GLOBE_SCALE,
       isSpinning || isAnimatingGlobe,
@@ -229,7 +229,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     isAnimatingGlobe,
     isGlobe,
     isSpinning,
-    preferences.showAntarctica,
     worldMap,
   ]);
 

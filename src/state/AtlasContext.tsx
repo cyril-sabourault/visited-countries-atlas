@@ -239,7 +239,7 @@ export function AtlasProvider({
       };
       preferencesRef.current = nextPrefs;
       setPreferences(nextPrefs);
-      if (!remoteSettings.showAntarctica) {
+      if (remoteSettings.mapProjection === 'flat' && !remoteSettings.showAntarctica) {
         setSelectedCountryCodes((prev) => {
           const filtered = prev.filter((c) => c !== 'ATA');
           if (prev.length > 0 && filtered.length === 0) {
@@ -555,9 +555,12 @@ export function AtlasProvider({
     setAuthError(null);
   }, []);
 
+  const includeAntarctica =
+    preferences.mapProjection === 'globe' || preferences.showAntarctica;
+
   const worldMap = useMemo(
-    () => getProjectedWorldMap(preferences.showAntarctica),
-    [preferences.showAntarctica],
+    () => getProjectedWorldMap(includeAntarctica),
+    [includeAntarctica],
   );
 
   const tripsByCountry = useMemo(() => {
@@ -898,7 +901,7 @@ export function AtlasProvider({
         persistLocal(tripsRef.current, nextPrefs);
       }
 
-      if (!show) {
+      if (nextPrefs.mapProjection === 'flat' && !show) {
         setSelectedCountryCodes((prev) => {
           const next = prev.filter((c) => c !== 'ATA');
           if (next.length === 0) {
@@ -936,6 +939,20 @@ export function AtlasProvider({
           });
       } else {
         persistLocal(tripsRef.current, nextPrefs);
+      }
+
+      if (mode === 'flat' && !nextPrefs.showAntarctica) {
+        setSelectedCountryCodes((prev) => {
+          const next = prev.filter((c) => c !== 'ATA');
+          if (prev.length > 0 && next.length === 0) {
+            setPanelOpen(false);
+            setMultiSelectActive(false);
+            setMapPickMode(null);
+            setDraftRoutePreview(null);
+            setAnchorBounds(null);
+          }
+          return next;
+        });
       }
     },
     [cloudSync, persistLocal],

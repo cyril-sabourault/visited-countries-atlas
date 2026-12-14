@@ -1324,6 +1324,58 @@ button.trip-country-pill:hover {
   accent-color: var(--color-accent);
 }
 
+.settings-radio-card-stack {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-elevated);
+  border: 1px solid var(--color-hairline);
+  overflow: hidden;
+}
+
+.settings-radio-card-stack.is-selected {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent-soft);
+}
+
+.settings-radio-card-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding: 0.7rem 0.85rem;
+  cursor: pointer;
+}
+
+.settings-radio-card-main input {
+  margin-top: 3px;
+  accent-color: var(--color-accent);
+}
+
+.settings-radio-suboption {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  margin: 0 0.85rem 0.7rem 2.05rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--color-hairline);
+  cursor: pointer;
+}
+
+.settings-radio-suboption .settings-checkbox {
+  width: 17px;
+  height: 17px;
+  margin-top: 2px;
+}
+
+.settings-radio-suboption.is-disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.settings-radio-suboption.is-disabled .settings-checkbox {
+  cursor: not-allowed;
+}
+
 .settings-note {
   margin: 0.75rem 0 0;
   font-size: 0.8rem;

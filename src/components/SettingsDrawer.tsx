@@ -1,25 +1,12 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { createMockTrips } from '../data/mockTrips';
-import type { MapProjectionMode, PanelMode, SyncStatus, TripRecord } from '../domain/types';
+import type { PanelMode, SyncStatus, TripRecord } from '../domain/types';
 import { useAtlas } from '../state/AtlasContext';
 import { parseAtlasImport, serializeAtlasExport } from '../storage/atlasStorage';
 import { useIsSmallViewport } from '../utils/viewport';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { ThemePillSwitch, useColorScheme } from './ThemePillSwitch';
 import { UserAvatar } from './UserAvatar';
-
-const PROJECTION_MODES: { value: MapProjectionMode; label: string; description: string }[] = [
-  {
-    value: 'flat',
-    label: 'Flat 2D Map (Equal Earth)',
-    description: 'Default — balanced area-preserving flat world projection.',
-  },
-  {
-    value: 'globe',
-    label: '3D Globe',
-    description: 'Interactive spherical globe—drag to spin, scroll to zoom.',
-  },
-];
 
 const PANEL_MODES: { value: PanelMode; label: string; description: string }[] = [
   {
@@ -412,41 +399,69 @@ export function SettingsDrawer() {
               )}
             </div>
 
-            <fieldset className="settings-radio-group" style={{ marginBottom: '0.75rem' }}>
+            <fieldset className="settings-radio-group">
               <legend className="visually-hidden">Choose map projection</legend>
-              {PROJECTION_MODES.map((option) => (
-                <label key={option.value} className="settings-radio-card">
+              <div
+                className={`settings-radio-card-stack ${
+                  preferences.mapProjection === 'flat' ? 'is-selected' : ''
+                }`}
+              >
+                <label className="settings-radio-card-main">
                   <input
                     type="radio"
                     name="mapProjection"
-                    value={option.value}
-                    checked={preferences.mapProjection === option.value}
-                    onChange={() => setMapProjection(option.value)}
+                    value="flat"
+                    checked={preferences.mapProjection === 'flat'}
+                    onChange={() => setMapProjection('flat')}
                   />
                   <span>
-                    <span className="settings-toggle-title">{option.label}</span>
-                    <span className="settings-toggle-desc">{option.description}</span>
+                    <span className="settings-toggle-title">Flat 2D Map (Equal Earth)</span>
+                    <span className="settings-toggle-desc">
+                      Default — balanced area-preserving flat world projection.
+                    </span>
                   </span>
                 </label>
-              ))}
-            </fieldset>
 
-            <label className="settings-toggle-row" htmlFor={antarcticaId}>
-              <span>
-                <span className="settings-toggle-title">Show Antarctica</span>
-                <span className="settings-toggle-desc">
-                  Include Antarctica on the Equal Earth map projection (hidden by default so inhabited
-                  continents fill the screen).
+                <label
+                  className={`settings-radio-suboption ${
+                    preferences.mapProjection !== 'flat' ? 'is-disabled' : ''
+                  }`}
+                  htmlFor={antarcticaId}
+                >
+                  <input
+                    id={antarcticaId}
+                    type="checkbox"
+                    className="settings-checkbox"
+                    checked={preferences.showAntarctica}
+                    disabled={preferences.mapProjection !== 'flat'}
+                    onChange={(e) => setShowAntarctica(e.target.checked)}
+                  />
+                  <span>
+                    <span className="settings-toggle-title">Show Antarctica</span>
+                    <span className="settings-toggle-desc">
+                      Hidden by default in 2D so inhabited continents fill the screen.
+                    </span>
+                  </span>
+                </label>
+              </div>
+
+              <label className="settings-radio-card">
+                <input
+                  type="radio"
+                  name="mapProjection"
+                  value="globe"
+                  checked={preferences.mapProjection === 'globe'}
+                  onChange={() => setMapProjection('globe')}
+                />
+                <span>
+                  <span className="settings-toggle-title">3D Globe</span>
+                  <span className="settings-toggle-desc">
+                    Interactive spherical globe—drag to spin, pinch or scroll to zoom. Antarctica is
+                    always shown.
+                  </span>
                 </span>
-              </span>
-              <input
-                id={antarcticaId}
-                type="checkbox"
-                className="settings-checkbox"
-                checked={preferences.showAntarctica}
-                onChange={(e) => setShowAntarctica(e.target.checked)}
-              />
-            </label>
+              </label>
+            </fieldset>
 
             <p className="settings-note">
               Distinct islands and overseas territories—including Corsica, Sardinia, Sicily, French

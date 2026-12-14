@@ -488,18 +488,32 @@ describe('World Atlas Phase 1 E2E flows', () => {
 
     const { container, unmount } = render(<App repository={repo} />);
 
-    // Defaults to flat 2D map
+    // Defaults to flat 2D map (Antarctica off by default; checkbox enabled under Flat 2D)
     expect(container.querySelector('.map-stage')?.getAttribute('data-projection')).toBe('flat');
     expect(container.querySelector('.map-globe-sphere')).toBeNull();
+    expect(container.querySelector('path[data-country-code="ATA"]')).toBeNull();
 
-    // Switch to 3D Globe in Settings
+    // Switch to 3D Globe in Settings -> Show Antarctica checkbox disables & Antarctica is always included on the globe
     await user.click(screen.getByRole('button', { name: 'Settings' }));
     const settings = screen.getByRole('dialog', { name: 'Settings' });
+    const antarcticaCheckbox = within(settings).getByLabelText(/Show Antarctica/i);
+    expect(antarcticaCheckbox).toBeEnabled();
+    expect(antarcticaCheckbox).not.toBeChecked();
+
     await user.click(within(settings).getByLabelText(/3D Globe/i));
 
     expect(container.querySelector('.map-stage')?.getAttribute('data-projection')).toBe('globe');
     expect(container.querySelector('.map-globe-sphere')).not.toBeNull();
     expect(container.querySelector('.map-graticule')).not.toBeNull();
+    expect(antarcticaCheckbox).toBeDisabled();
+
+    // Antarctica is searchable in 3D Globe mode even while 2D Show Antarctica is unchecked
+    await user.click(screen.getByRole('button', { name: 'Close Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Search countries and territories' }));
+    await user.type(screen.getByRole('searchbox', { name: /Search countries/i }), 'Antarctica');
+    const searchList = screen.getByRole('list', { name: 'Matching countries' });
+    expect(within(searchList).getByRole('button', { name: /Antarctica/i })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
 
     // Countries on the front hemisphere (e.g., France) remain clickable on the 3D globe
     await user.click(container.querySelector('path[data-country-code="FRA"]')!);
