@@ -12,11 +12,17 @@ export interface MapBox {
   maxY: number;
 }
 
+export interface PanelLayoutState {
+  sidePanelOpen: boolean;
+  leftDrawerOpen?: boolean;
+}
+
 export interface FlatFocusOptions {
   mapWidth: number;
   mapHeight: number;
   viewport: ViewportRect;
   sidePanelOpen: boolean;
+  leftDrawerOpen?: boolean;
   targetBox: MapBox;
   /** Fraction of available viewport width/height the target box should fill (default 0.64). */
   fillRatio?: number;
@@ -35,6 +41,8 @@ export interface AvailableScreenRect {
   centerY: number;
 }
 
+const LEFT_DRAWER_MAX_WIDTH = 390;
+const LEFT_DRAWER_MARGIN_START = 20;
 const SIDE_PANEL_MAX_WIDTH = 410;
 const SIDE_PANEL_MARGIN_END = 20;
 const SIDE_PANEL_GAP = 20;
@@ -42,34 +50,66 @@ const SIDE_PANEL_BREAKPOINT = 640;
 
 /**
  * Computes the available viewport rectangle in screen pixels (relative to the SVG element),
- * accounting for the right-hand Side Panel on desktop when open and top HUD clearance.
+ * accounting for any open left drawer (All Trips / Settings), right Side Panel on desktop,
+ * mobile bottom-sheet Side Panel below 640px, and top HUD clearance.
  */
 export function getAvailableScreenRect(
   viewport: ViewportRect,
-  sidePanelOpen: boolean,
+  panels: boolean | PanelLayoutState,
 ): AvailableScreenRect {
-  const left = 24;
-  const top = 74;
-  const bottom = Math.max(top + 120, viewport.height - 28);
+  const sidePanelOpen = typeof panels === 'boolean' ? panels : panels.sidePanelOpen;
+  const leftDrawerOpen = typeof panels === 'boolean' ? false : Boolean(panels.leftDrawerOpen);
 
-  let right = Math.max(left + 160, viewport.width - 24);
-  if (sidePanelOpen && viewport.width >= SIDE_PANEL_BREAKPOINT) {
-    const panelWidth = Math.min(SIDE_PANEL_MAX_WIDTH, viewport.width - 32);
-    const panelOccupied = panelWidth + SIDE_PANEL_MARGIN_END + SIDE_PANEL_GAP;
-    right = Math.max(left + 160, viewport.width - panelOccupied);
+  const top = 74;
+
+  if (viewport.width < SIDE_PANEL_BREAKPOINT) {
+    const left = 16;
+    const right = Math.max(left + 120, viewport.width - 16);
+    const bottom = sidePanelOpen
+      ? Math.max(top + 120, viewport.height * 0.52)
+      : Math.max(top + 120, viewport.height - 28);
+    const width = Math.max(120, right - left);
+    const height = Math.max(120, bottom - top);
+    return {
+      left,
+      top,
+      right,
+      bottom,
+      width,
+      height,
+      centerX: left + width / 2,
+      centerY: top + height / 2,
+    };
   }
 
-  const width = Math.max(120, right - left);
+  const leftOccupied = leftDrawerOpen
+    ? Math.min(LEFT_DRAWER_MAX_WIDTH, viewport.width - 32) + LEFT_DRAWER_MARGIN_START
+    : 0;
+  const rightOccupied = sidePanelOpen
+    ? Math.min(SIDE_PANEL_MAX_WIDTH, viewport.width - 32) + SIDE_PANEL_MARGIN_END
+    : 0;
+
+  const left = leftDrawerOpen ? leftOccupied + SIDE_PANEL_GAP : 24;
+  const right = sidePanelOpen ? viewport.width - rightOccupied - SIDE_PANEL_GAP : viewport.width - 24;
+  const bottom = Math.max(top + 120, viewport.height - 28);
+
+  const rawWidth = right - left;
+  const trueMidX = (leftOccupied + (viewport.width - rightOccupied)) / 2;
+  const centerX =
+    rawWidth >= 120
+      ? (left + right) / 2
+      : Math.max(80, Math.min(viewport.width - 80, trueMidX));
+  const width = Math.max(120, rawWidth);
   const height = Math.max(120, bottom - top);
 
   return {
-    left,
+    left: rawWidth >= 120 ? left : centerX - width / 2,
     top,
-    right,
+    right: rawWidth >= 120 ? right : centerX + width / 2,
     bottom,
     width,
     height,
-    centerX: left + width / 2,
+    centerX,
     centerY: top + height / 2,
   };
 }
@@ -83,6 +123,7 @@ export function computeFlatFocusTransform({
   mapHeight,
   viewport,
   sidePanelOpen,
+  leftDrawerOpen = false,
   targetBox,
   fillRatio = 0.64,
   minScale = 1,
@@ -95,7 +136,10 @@ export function computeFlatFocusTransform({
   const offsetX = (safeW - mapWidth * fitScale) / 2;
   const offsetY = (safeH - mapHeight * fitScale) / 2;
 
-  const avail = getAvailableScreenRect({ width: safeW, height: safeH }, sidePanelOpen);
+  const avail = getAvailableScreenRect(
+    { width: safeW, height: safeH },
+    { sidePanelOpen, leftDrawerOpen },
+  );
 
   // Convert available screen rectangle & its center into SVG viewBox coordinates
   const availSvgW = avail.width / fitScale;
@@ -228,4 +272,57 @@ export function computeGlobeFocusForPoints(
     rotation: [normLon, -clampedLat],
     scale: Math.max(minScale, Math.min(maxScale, desiredScale)),
   };
+}
+
+export interface GlobePanelState {
+  sidePanelVisible: boolean;
+  allTripsOpen?: boolean;
+}
+
+/**
+ * Computes the SVG viewBox translation offset to move the whole 3D globe into the
+ * unobstructed area when panels are open:
+ * - Desktop (>= 640px): centers horizontally between any open left "All Trips" drawer and
+ *   right Side Panel (shifting right when only All Trips is open, left when only Side Panel
+ *   is open, and centered in the middle gap when both are open).
+ * - Mobile (< 640px): shifts upward above the bottom-sheet Side Panel when open.
+ */
+export function computeGlobePanelOffset(
+  mapWidth: number,
+  mapHeight: number,
+  viewport: ViewportRect,
+  panels: boolean | GlobePanelState,
+): { x: number; y: number } {
+  const sidePanelVisible = typeof panels === 'boolean' ? panels : panels.sidePanelVisible;
+  const allTripsOpen = typeof panels === 'boolean' ? false : Boolean(panels.allTripsOpen);
+
+  if ((!sidePanelVisible && !allTripsOpen) || viewport.width <= 0 || viewport.height <= 0) {
+    return { x: 0, y: 0 };
+  }
+
+  const fitScale = Math.min(viewport.width / mapWidth, viewport.height / mapHeight);
+  if (fitScale <= 0) return { x: 0, y: 0 };
+
+  if (viewport.width >= SIDE_PANEL_BREAKPOINT) {
+    const leftOccupied = allTripsOpen
+      ? Math.min(LEFT_DRAWER_MAX_WIDTH, viewport.width - 32) + LEFT_DRAWER_MARGIN_START
+      : 0;
+    const rightOccupied = sidePanelVisible
+      ? Math.min(SIDE_PANEL_MAX_WIDTH, viewport.width - 32) + SIDE_PANEL_MARGIN_END
+      : 0;
+
+    const availLeft = leftOccupied;
+    const availRight = viewport.width - rightOccupied;
+    const availCenterX = (availLeft + availRight) / 2;
+    const screenShiftX = availCenterX - viewport.width / 2;
+    return { x: screenShiftX / fitScale, y: 0 };
+  }
+
+  if (sidePanelVisible) {
+    // Narrow/mobile viewport: Side Panel docks as a bottom sheet, so lift the globe upward
+    const screenShiftY = -viewport.height * 0.22;
+    return { x: 0, y: screenShiftY / fitScale };
+  }
+
+  return { x: 0, y: 0 };
 }

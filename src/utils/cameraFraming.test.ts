@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeFlatFocusTransform,
   computeGlobeFocusForPoints,
+  computeGlobePanelOffset,
   getAvailableScreenRect,
   mapPointToScreenWithTransform,
 } from './cameraFraming';
@@ -63,6 +64,61 @@ describe('cameraFraming helpers', () => {
     expect(availSide.right).toBeLessThan(VIEWPORT.width - 420);
     expect(centerSide.x).toBeCloseTo(availSide.centerX, 1);
     expect(centerSide.x).toBeLessThan(centerFull.x - 180);
+
+    // Left drawer only (All Trips / Settings) -> available center shifts cleanly right
+    const tLeft = computeFlatFocusTransform({
+      mapWidth: MAP_W,
+      mapHeight: MAP_H,
+      viewport: VIEWPORT,
+      sidePanelOpen: false,
+      leftDrawerOpen: true,
+      targetBox: countryBox,
+    });
+    const availLeft = getAvailableScreenRect(VIEWPORT, {
+      sidePanelOpen: false,
+      leftDrawerOpen: true,
+    });
+    const centerLeft = mapPointToScreenWithTransform(730, 205, tLeft, MAP_W, MAP_H, VIEWPORT);
+    expect(centerLeft.x).toBeCloseTo(availLeft.centerX, 1);
+    expect(centerLeft.x).toBeGreaterThan(centerFull.x + 170);
+
+    // Both left drawer AND right Side Panel open -> centers in the middle gap & fits inside it
+    const tBoth = computeFlatFocusTransform({
+      mapWidth: MAP_W,
+      mapHeight: MAP_H,
+      viewport: VIEWPORT,
+      sidePanelOpen: true,
+      leftDrawerOpen: true,
+      targetBox: countryBox,
+    });
+    const availBoth = getAvailableScreenRect(VIEWPORT, {
+      sidePanelOpen: true,
+      leftDrawerOpen: true,
+    });
+    const centerBoth = mapPointToScreenWithTransform(730, 205, tBoth, MAP_W, MAP_H, VIEWPORT);
+    expect(centerBoth.x).toBeCloseTo(availBoth.centerX, 1);
+    expect(Math.abs(centerBoth.x - VIEWPORT.width / 2)).toBeLessThan(25);
+
+    // Narrow mobile screen with bottom-sheet Side Panel -> frames country in the upper half
+    const mobileViewport = { width: 390, height: 844 };
+    const tMobile = computeFlatFocusTransform({
+      mapWidth: MAP_W,
+      mapHeight: MAP_H,
+      viewport: mobileViewport,
+      sidePanelOpen: true,
+      targetBox: countryBox,
+    });
+    const availMobile = getAvailableScreenRect(mobileViewport, { sidePanelOpen: true });
+    const centerMobile = mapPointToScreenWithTransform(
+      730,
+      205,
+      tMobile,
+      MAP_W,
+      MAP_H,
+      mobileViewport,
+    );
+    expect(centerMobile.y).toBeCloseTo(availMobile.centerY, 1);
+    expect(centerMobile.y).toBeLessThan(mobileViewport.height * 0.4);
   });
 
   it('fits a multi-country stopover itinerary comfortably inside the available viewport', () => {
@@ -123,5 +179,41 @@ describe('cameraFraming helpers', () => {
 
     expect(regional.scale).toBeGreaterThan(transcontinental.scale);
     expect(regional.scale).toBeGreaterThan(500);
+  });
+
+  it('shifts the 3D globe for Side Panel, All Trips, both open together, and mobile bottom sheet', () => {
+    expect(computeGlobePanelOffset(MAP_W, MAP_H, VIEWPORT, false)).toEqual({ x: 0, y: 0 });
+
+    // Only right Side Panel open -> shifts left
+    const rightOnly = computeGlobePanelOffset(MAP_W, MAP_H, { width: 1440, height: 900 }, {
+      sidePanelVisible: true,
+      allTripsOpen: false,
+    });
+    expect(rightOnly.x).toBeLessThan(-100);
+    expect(rightOnly.y).toBe(0);
+
+    // Only left All Trips drawer open -> shifts right
+    const leftOnly = computeGlobePanelOffset(MAP_W, MAP_H, { width: 1440, height: 900 }, {
+      sidePanelVisible: false,
+      allTripsOpen: true,
+    });
+    expect(leftOnly.x).toBeGreaterThan(100);
+    expect(leftOnly.y).toBe(0);
+
+    // Both All Trips (left, 390+20=410px) and Side Panel (right, 410+20=430px) open -> centers in the middle gap
+    const bothOpen = computeGlobePanelOffset(MAP_W, MAP_H, { width: 1440, height: 900 }, {
+      sidePanelVisible: true,
+      allTripsOpen: true,
+    });
+    expect(Math.abs(bothOpen.x)).toBeLessThan(20);
+    expect(bothOpen.y).toBe(0);
+
+    // Narrow mobile screen with Side Panel open -> shifts upward
+    const mobileShift = computeGlobePanelOffset(MAP_W, MAP_H, { width: 390, height: 844 }, {
+      sidePanelVisible: true,
+      allTripsOpen: false,
+    });
+    expect(mobileShift.x).toBe(0);
+    expect(mobileShift.y).toBeLessThan(-100);
   });
 });

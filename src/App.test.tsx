@@ -603,6 +603,15 @@ describe('World Atlas Phase 1 E2E flows', () => {
     const renderedCenterPopover = fraCenterX * unvisitedScale + popoverTx;
     const renderedCenterSide = fraCenterX * sideScale + sideTx;
     expect(renderedCenterSide).toBeLessThan(renderedCenterPopover - 100);
+
+    // Opening All Trips on the left while Side Panel is open on the right smoothly glides
+    // France back toward the middle gap between both panels
+    await user.click(screen.getByRole('button', { name: 'All Trips' }));
+    await new Promise((r) => setTimeout(r, 760));
+    const both2dTransform = c2.querySelector('svg.map-svg > g')!.getAttribute('transform');
+    const renderedCenterBoth2d =
+      fraCenterX * parseScale(both2dTransform) + parseTranslateX(both2dTransform);
+    expect(renderedCenterBoth2d).toBeGreaterThan(renderedCenterSide + 120);
     u2();
 
     // 3. Visited France with same-country stopovers only (Paris -> Lyon) -> frames whole France, not just the two cities
@@ -659,5 +668,90 @@ describe('World Atlas Phase 1 E2E flows', () => {
     const itineraryScale = parseScale(c3.querySelector('svg.map-svg > g')!.getAttribute('transform'));
     // Because both full countries (FRA + DEU) are framed, scale is wider (smaller) than France alone
     expect(itineraryScale).toBeLessThan(unvisitedScale);
+  });
+
+  it('shifts the 3D globe left beside the Side Panel on desktop and upward on narrow mobile screens', async () => {
+    const user = userEvent.setup();
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+
+    const parseTranslate = (attr: string | null): [number, number] => {
+      const m = attr?.match(/translate\(([^,]+),\s*([^)]+)\)/);
+      return m ? [Number(m[1]), Number(m[2])] : [0, 0];
+    };
+    const parseScale = (attr: string | null): number => {
+      const m = attr?.match(/scale\(([^)]+)\)/);
+      return m ? Number(m[1]) : 1;
+    };
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+
+      const repo = createLocalStorageRepository(createMemoryStorage());
+      repo.save({
+        schemaVersion: 1,
+        trips: [],
+        preferences: { panelMode: 'side-panel', showAntarctica: false, mapProjection: 'globe' },
+      });
+
+      const { container } = render(<App repository={repo} />);
+      const group = container.querySelector('svg.map-svg > g')!;
+
+      // Open France in Side Panel on desktop -> globe shifts left (offsetX < 0, offsetY === 0)
+      await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+      await new Promise((r) => setTimeout(r, 980));
+
+      const desktopAttr = group.getAttribute('transform');
+      const [dtx, dty] = parseTranslate(desktopAttr);
+      const dk = parseScale(desktopAttr);
+      const map = getProjectedWorldMap(false);
+      const desktopOffsetX = dtx - (map.width / 2) * (1 - dk);
+      const desktopOffsetY = dty - (map.height / 2) * (1 - dk);
+      expect(desktopOffsetX).toBeLessThan(-100);
+      expect(Math.abs(desktopOffsetY)).toBeLessThan(1);
+
+      // Open All Trips on the left too -> globe glides to center in the space between both panels
+      await user.click(screen.getByRole('button', { name: /All Trips/i }));
+      await new Promise((r) => setTimeout(r, 760));
+
+      const bothAttr = group.getAttribute('transform');
+      const [btx, bty] = parseTranslate(bothAttr);
+      const bk = parseScale(bothAttr);
+      const bothOffsetX = btx - (map.width / 2) * (1 - bk);
+      const bothOffsetY = bty - (map.height / 2) * (1 - bk);
+      expect(Math.abs(bothOffsetX)).toBeLessThan(25);
+      expect(Math.abs(bothOffsetY)).toBeLessThan(1);
+
+      // Close Side Panel (only All Trips remains on the left) -> globe glides right
+      const franceDialog = screen.getByRole('dialog', { name: 'France' });
+      await user.click(within(franceDialog).getByRole('button', { name: /Close/i }));
+      await new Promise((r) => setTimeout(r, 760));
+
+      const leftOnlyAttr = group.getAttribute('transform');
+      const [ltx] = parseTranslate(leftOnlyAttr);
+      const lk = parseScale(leftOnlyAttr);
+      const leftOnlyOffsetX = ltx - (map.width / 2) * (1 - lk);
+      expect(leftOnlyOffsetX).toBeGreaterThan(100);
+
+      // Re-open France and resize to narrow mobile screen -> globe shifts upward (offsetX === 0, offsetY < 0)
+      await user.click(screen.getByRole('button', { name: 'All Trips' }));
+      await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+      await new Promise((r) => setTimeout(r, 980));
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+      fireEvent(window, new Event('resize'));
+
+      const mobileAttr = group.getAttribute('transform');
+      const [mtx, mty] = parseTranslate(mobileAttr);
+      const mk = parseScale(mobileAttr);
+      const mobileOffsetX = mtx - (map.width / 2) * (1 - mk);
+      const mobileOffsetY = mty - (map.height / 2) * (1 - mk);
+      expect(Math.abs(mobileOffsetX)).toBeLessThan(1);
+      expect(mobileOffsetY).toBeLessThan(-100);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
   });
 });

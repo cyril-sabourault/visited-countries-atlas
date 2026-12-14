@@ -21,6 +21,8 @@ import { useAtlas } from '../state/AtlasContext';
 import {
   computeFlatFocusTransform,
   computeGlobeFocusForPoints,
+  computeGlobePanelOffset,
+  getAvailableScreenRect,
   type MapBox,
 } from '../utils/cameraFraming';
 import type { AnchorBounds } from '../utils/popoverPosition';
@@ -65,6 +67,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     selectedCountryCodes,
     selectedCountries,
     panelOpen,
+    allTripsOpen,
+    settingsOpen,
     multiSelectActive,
     focusRequest,
     mapPickMode,
@@ -88,21 +92,29 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const longPressTimerRef = useRef<number | null>(null);
   const longPressTriggeredRef = useRef(false);
   const animationFrameRef = useRef<number | null>(null);
+  const lastFlatPanelLayoutRef = useRef<{
+    sidePanelOpen: boolean;
+    leftDrawerOpen: boolean;
+  }>({ sidePanelOpen: false, leftDrawerOpen: false });
 
   // Flat 2D pan/zoom state
   const [transform, setTransform] = useState<ZoomTransform>(DEFAULT_TRANSFORM);
   const [isPanning, setIsPanning] = useState(false);
   const [isAnimatingFlat, setIsAnimatingFlat] = useState(false);
 
-  // 3D Globe rotation & scale state
+  // 3D Globe rotation, scale & panel-avoidance offset state
   const [globeRotation, setGlobeRotation] = useState<[number, number]>(DEFAULT_GLOBE_ROTATION);
   const [globeScale, setGlobeScale] = useState<number>(BASE_GLOBE_SCALE);
+  const [globeOffset, setGlobeOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isSpinning, setIsSpinning] = useState(false);
   const [isAnimatingGlobe, setIsAnimatingGlobe] = useState(false);
   const globeRotationRef = useRef<[number, number]>(DEFAULT_GLOBE_ROTATION);
   const globeScaleRef = useRef<number>(BASE_GLOBE_SCALE);
+  const globeOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const globeOffsetFrameRef = useRef<number | null>(null);
   globeRotationRef.current = globeRotation;
   globeScaleRef.current = globeScale;
+  globeOffsetRef.current = globeOffset;
 
   const globeDragSessionRef = useRef<{
     pointerId: number;
@@ -180,8 +192,92 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       if (globeZoomPendingFrameRef.current !== null) {
         window.cancelAnimationFrame(globeZoomPendingFrameRef.current);
       }
+      if (globeOffsetFrameRef.current !== null) {
+        window.cancelAnimationFrame(globeOffsetFrameRef.current);
+      }
     };
   }, [cancelLongPress, cancelTransformAnimation]);
+
+  // Smoothly shift the 3D globe into the open space between panels (left drawer / right Side Panel / mobile bottom sheet)
+  const isSidePanelVisible =
+    panelOpen && selectedCountries.length > 0 && preferences.panelMode === 'side-panel';
+  const isLeftDrawerOpen = allTripsOpen || settingsOpen;
+
+  useEffect(() => {
+    const cancelOffsetAnim = () => {
+      if (globeOffsetFrameRef.current !== null) {
+        window.cancelAnimationFrame(globeOffsetFrameRef.current);
+        globeOffsetFrameRef.current = null;
+      }
+    };
+
+    const computeTarget = () => {
+      if (!isGlobe || (!isSidePanelVisible && !isLeftDrawerOpen)) return { x: 0, y: 0 };
+      const rect = svgRef.current?.getBoundingClientRect();
+      const viewport = {
+        width: rect && rect.width > 0 ? rect.width : window.innerWidth || activeMap.width,
+        height: rect && rect.height > 0 ? rect.height : window.innerHeight || activeMap.height,
+      };
+      return computeGlobePanelOffset(activeMap.width, activeMap.height, viewport, {
+        sidePanelVisible: isSidePanelVisible,
+        allTripsOpen: isLeftDrawerOpen,
+      });
+    };
+
+    const animateOffsetTo = (target: { x: number; y: number }, animate: boolean) => {
+      cancelOffsetAnim();
+      const start = globeOffsetRef.current;
+      if (Math.abs(target.x - start.x) < 0.5 && Math.abs(target.y - start.y) < 0.5) {
+        globeOffsetRef.current = target;
+        setGlobeOffset(target);
+        return;
+      }
+
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+      if (!animate || prefersReduced || typeof window.requestAnimationFrame !== 'function') {
+        globeOffsetRef.current = target;
+        setGlobeOffset(target);
+        return;
+      }
+
+      const duration = 680;
+      let startTime: number | null = null;
+
+      const step = (now: number) => {
+        if (startTime === null) startTime = now;
+        const rawT = Math.max(0, Math.min(1, (now - startTime) / duration));
+        const ease = 1 - Math.pow(1 - rawT, 3);
+        const cur = {
+          x: start.x + (target.x - start.x) * ease,
+          y: start.y + (target.y - start.y) * ease,
+        };
+        globeOffsetRef.current = cur;
+        setGlobeOffset(cur);
+
+        if (rawT < 1) {
+          globeOffsetFrameRef.current = window.requestAnimationFrame(step);
+        } else {
+          globeOffsetFrameRef.current = null;
+        }
+      };
+
+      globeOffsetFrameRef.current = window.requestAnimationFrame(step);
+    };
+
+    animateOffsetTo(computeTarget(), isGlobe);
+
+    const onResize = () => {
+      animateOffsetTo(computeTarget(), false);
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      cancelOffsetAnim();
+      window.removeEventListener('resize', onResize);
+    };
+  }, [activeMap.height, activeMap.width, isGlobe, isLeftDrawerOpen, isSidePanelVisible]);
 
   // Clear hover pill cleanly when switching projections
   useEffect(() => {
@@ -213,8 +309,12 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         if (transformOverride && !isGlobe) return transformOverride;
         if (!isGlobe) return transformRef.current;
         const k = globeScaleRef.current / BASE_GLOBE_SCALE;
+        const off = globeOffsetRef.current;
         return zoomIdentity
-          .translate((activeMap.width / 2) * (1 - k), (activeMap.height / 2) * (1 - k))
+          .translate(
+            (activeMap.width / 2) * (1 - k) + off.x,
+            (activeMap.height / 2) * (1 - k) + off.y,
+          )
           .scale(k);
       };
 
@@ -248,8 +348,9 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
 
       if (isGlobe) {
         const k = globeScaleRef.current / BASE_GLOBE_SCALE;
-        const tx = (activeMap.width / 2) * (1 - k);
-        const ty = (activeMap.height / 2) * (1 - k);
+        const off = globeOffsetRef.current;
+        const tx = (activeMap.width / 2) * (1 - k) + off.x;
+        const ty = (activeMap.height / 2) * (1 - k) + off.y;
         return [(svgX - tx) / k, (svgY - ty) / k];
       }
       const t = transformRef.current;
@@ -733,23 +834,73 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         height: rect && rect.height > 0 ? rect.height : window.innerHeight || worldMap.height,
       };
       const sidePanelOpen = preferences.panelMode === 'side-panel';
+      const leftDrawerOpen = isLeftDrawerOpen;
 
       const next = computeFlatFocusTransform({
         mapWidth: worldMap.width,
         mapHeight: worldMap.height,
         viewport,
         sidePanelOpen,
+        leftDrawerOpen,
         targetBox,
         fillRatio,
         minScale: 1,
         maxScale: MAX_FLAT_FOCUS_ZOOM,
       });
 
+      lastFlatPanelLayoutRef.current = { sidePanelOpen, leftDrawerOpen };
       applyTransform(next, true, duration);
       return next;
     },
-    [animateGlobeTo, applyTransform, isGlobe, preferences.panelMode, trips, worldMap],
+    [
+      animateGlobeTo,
+      applyTransform,
+      isGlobe,
+      isLeftDrawerOpen,
+      preferences.panelMode,
+      trips,
+      worldMap,
+    ],
   );
+
+  // Smoothly glide the Flat 2D map into the new available center whenever panels open or close
+  useEffect(() => {
+    const nextLayout = {
+      sidePanelOpen: isSidePanelVisible,
+      leftDrawerOpen: isLeftDrawerOpen,
+    };
+    const prevLayout = lastFlatPanelLayoutRef.current;
+    lastFlatPanelLayoutRef.current = nextLayout;
+
+    if (
+      isGlobe ||
+      (prevLayout.sidePanelOpen === nextLayout.sidePanelOpen &&
+        prevLayout.leftDrawerOpen === nextLayout.leftDrawerOpen)
+    ) {
+      return;
+    }
+
+    const rect = svgRef.current?.getBoundingClientRect();
+    const viewport = {
+      width: rect && rect.width > 0 ? rect.width : window.innerWidth || worldMap.width,
+      height: rect && rect.height > 0 ? rect.height : window.innerHeight || worldMap.height,
+    };
+    const fitScale = Math.min(viewport.width / worldMap.width, viewport.height / worldMap.height);
+    if (fitScale <= 0) return;
+
+    const prevAvail = getAvailableScreenRect(viewport, prevLayout);
+    const nextAvail = getAvailableScreenRect(viewport, nextLayout);
+    const deltaSvgX = (nextAvail.centerX - prevAvail.centerX) / fitScale;
+    const deltaSvgY = (nextAvail.centerY - prevAvail.centerY) / fitScale;
+
+    if (Math.abs(deltaSvgX) < 0.5 && Math.abs(deltaSvgY) < 0.5) return;
+
+    const cur = transformRef.current;
+    const shifted = zoomIdentity
+      .translate(cur.x + deltaSvgX, cur.y + deltaSvgY)
+      .scale(cur.k);
+    applyTransform(shifted, true, 680);
+  }, [applyTransform, isGlobe, isLeftDrawerOpen, isSidePanelVisible, worldMap.height, worldMap.width]);
 
   // Focus/spin to country(ies) triggered by Search or "All Trips"
   useEffect(() => {
@@ -938,7 +1089,10 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
 
   const globeZoom = globeScale / BASE_GLOBE_SCALE;
   const globeZoomTransform = zoomIdentity
-    .translate((activeMap.width / 2) * (1 - globeZoom), (activeMap.height / 2) * (1 - globeZoom))
+    .translate(
+      (activeMap.width / 2) * (1 - globeZoom) + globeOffset.x,
+      (activeMap.height / 2) * (1 - globeZoom) + globeOffset.y,
+    )
     .scale(globeZoom);
   const activeTransform = isGlobe ? globeZoomTransform : transform;
   const effectiveZoomK = activeTransform.k;
