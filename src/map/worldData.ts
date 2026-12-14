@@ -361,6 +361,106 @@ export function getNormalizedCountries(): NormalizedCountryFeature[] {
 
 const projectedMapCache = new Map<boolean, ProjectedWorldMap>();
 
+/**
+ * For countries whose 2D Equal Earth projection crosses the ±180° antimeridian
+ * (such as Russia's eastern Chukotka peninsula wrapping to the far top-left next to Alaska),
+ * computes bounds and centroid strictly from the projected SVG subpaths on the
+ * mainland hemisphere — excluding separated wrap-around fragments on the opposite edge.
+ */
+function computeAntimeridianSafeBounds(
+  pathD: string,
+  mapWidth: number,
+): { bounds: [[number, number], [number, number]]; centroid: [number, number] } | null {
+  const parts = pathD.split('M').slice(1);
+  if (parts.length === 0) return null;
+
+  interface SubpathStats {
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
+    area: number;
+    cx: number;
+    cy: number;
+  }
+
+  const subpaths: SubpathStats[] = [];
+  for (const sp of parts) {
+    const matches = sp.match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi);
+    if (!matches || matches.length < 2) continue;
+
+    const count = Math.floor(matches.length / 2);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    let area2 = 0;
+    let cxSum = 0;
+    let cySum = 0;
+
+    for (let i = 0; i < count; i += 1) {
+      const x0 = Number(matches[i * 2]);
+      const y0 = Number(matches[i * 2 + 1]);
+      const next = (i + 1) % count;
+      const x1 = Number(matches[next * 2]);
+      const y1 = Number(matches[next * 2 + 1]);
+      if (!Number.isFinite(x0) || !Number.isFinite(y0)) continue;
+
+      if (x0 < minX) minX = x0;
+      if (x0 > maxX) maxX = x0;
+      if (y0 < minY) minY = y0;
+      if (y0 > maxY) maxY = y0;
+
+      if (Number.isFinite(x1) && Number.isFinite(y1)) {
+        const cross = x0 * y1 - x1 * y0;
+        area2 += cross;
+        cxSum += (x0 + x1) * cross;
+        cySum += (y0 + y1) * cross;
+      }
+    }
+
+    if (!Number.isFinite(minX)) continue;
+    const area = Math.abs(area2) / 2;
+    const cx = area2 !== 0 ? cxSum / (3 * area2) : (minX + maxX) / 2;
+    const cy = area2 !== 0 ? cySum / (3 * area2) : (minY + maxY) / 2;
+    subpaths.push({ minX, maxX, minY, maxY, area, cx, cy });
+  }
+
+  if (subpaths.length === 0) return null;
+
+  let largest = subpaths[0];
+  for (const s of subpaths) {
+    if (s.area > largest.area) largest = s;
+  }
+
+  // Keep all subpaths on the mainland side, excluding separated antimeridian wrap-around pieces
+  // on the opposite edge of the 2D projection.
+  const isEasternMainland = largest.cx >= mapWidth / 2;
+  const kept = subpaths.filter((s) =>
+    isEasternMainland ? s.maxX >= mapWidth * 0.35 : s.minX <= mapWidth * 0.65,
+  );
+  const effective = kept.length > 0 ? kept : [largest];
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const s of effective) {
+    if (s.minX < minX) minX = s.minX;
+    if (s.minY < minY) minY = s.minY;
+    if (s.maxX > maxX) maxX = s.maxX;
+    if (s.maxY > maxY) maxY = s.maxY;
+  }
+
+  return {
+    bounds: [
+      [minX, minY],
+      [maxX, maxY],
+    ],
+    centroid: [largest.cx, largest.cy],
+  };
+}
+
 export function getProjectedWorldMap(showAntarctica: boolean): ProjectedWorldMap {
   const cached = projectedMapCache.get(showAntarctica);
   if (cached) return cached;
@@ -441,6 +541,18 @@ export function getProjectedWorldMap(showAntarctica: boolean): ProjectedWorldMap
       const c = pathGen.centroid(geoFeature);
       centroid =
         Number.isFinite(c[0]) && Number.isFinite(c[1]) ? c : [MAP_WIDTH / 2, MAP_HEIGHT / 2];
+    }
+
+    // If a country's 2D Equal Earth projection wraps across the ±180° antimeridian
+    // (e.g., Russia's far top-left Chukotka sliver next to Alaska), compute primaryBounds
+    // and centroid strictly from the mainland hemisphere subpaths so framing and popover
+    // placement never stretch across the entire world map.
+    if (item.code !== 'ATA' && bounds[1][0] - bounds[0][0] > MAP_WIDTH * 0.65) {
+      const safe = computeAntimeridianSafeBounds(pathD, MAP_WIDTH);
+      if (safe) {
+        primaryBounds = safe.bounds;
+        centroid = safe.centroid;
+      }
     }
 
     const projected: ProjectedCountry = {

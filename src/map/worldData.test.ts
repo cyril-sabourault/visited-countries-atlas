@@ -58,4 +58,25 @@ describe('map/worldData', () => {
       );
     }
   });
+
+  it('excludes Russia far top-left antimeridian sliver from 2D primaryBounds and centroid', () => {
+    for (const showAntarctica of [false, true]) {
+      const map = getProjectedWorldMap(showAntarctica);
+      const russia = map.byCode.get('RUS');
+      expect(russia).toBeDefined();
+
+      // Full SVG pathD still renders the antimeridian-wrapped Chukotka piece next to Alaska
+      expect(russia!.bounds[0][0]).toBeLessThan(250);
+      expect(russia!.bounds[1][0]).toBeGreaterThan(1000);
+
+      // 2D primaryBounds & centroid strictly cover the mainland Eastern-Hemisphere landmass
+      const [[minX, minY], [maxX, maxY]] = russia!.primaryBounds;
+      expect(minX).toBeGreaterThan(600);
+      expect(maxX).toBeGreaterThan(1000);
+      expect(maxX - minX).toBeLessThan(450);
+      expect(maxY).toBeGreaterThan(minY);
+      expect(russia!.centroid[0]).toBeGreaterThan(750);
+      expect(russia!.centroid[0]).toBeLessThan(950);
+    }
+  });
 });

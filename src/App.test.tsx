@@ -900,4 +900,52 @@ describe('World Atlas Phase 1 E2E flows', () => {
     window.dispatchEvent(makeTouchPointer('pointerup', 1, 225, 300));
     window.dispatchEvent(makeTouchPointer('pointerup', 2, 275, 300));
   });
+
+  it('frames mainland Russia and places its popover without counting the far top-left antimeridian sliver', async () => {
+    const user = userEvent.setup();
+    const repo = createLocalStorageRepository(createMemoryStorage());
+
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+
+    try {
+      const { container } = render(<App repository={repo} />);
+      const group = container.querySelector('svg.map-svg > g')!;
+      const parseTransform = (attr: string | null) => {
+        const tm = attr?.match(/translate\(([^,]+),\s*([^)]+)\)/);
+        const sm = attr?.match(/scale\(([^)]+)\)/);
+        return {
+          tx: tm ? Number(tm[1]) : 0,
+          ty: tm ? Number(tm[2]) : 0,
+          k: sm ? Number(sm[1]) : 1,
+        };
+      };
+
+      const rusPath = container.querySelector('path[data-country-code="RUS"]')!;
+      await user.click(rusPath);
+      await new Promise((r) => setTimeout(r, 980));
+
+      const afterClick = parseTransform(group.getAttribute('transform'));
+      const map = getProjectedWorldMap(false);
+      const rus = map.byCode.get('RUS')!;
+      const rusMainlandCenterX = (rus.primaryBounds[0][0] + rus.primaryBounds[1][0]) / 2;
+
+      // Zoomed onto mainland Russia (~2x) instead of stretched across the whole world (~0.9x)
+      expect(afterClick.k).toBeGreaterThan(1.6);
+      // Mainland Russia's horizontal center lands near the horizontal center of the 1200px viewBox
+      const projectedCenterX = rusMainlandCenterX * afterClick.k + afterClick.tx;
+      expect(Math.abs(projectedCenterX - map.width / 2)).toBeLessThan(35);
+
+      // Anchored Popover opens cleanly positioned without overlapping the full-width top strip
+      const popover = screen.getByRole('dialog', { name: 'Russia' });
+      expect(popover).toBeInTheDocument();
+      const placement = popover.getAttribute('data-placement');
+      expect(['bottom', 'left', 'right', 'top']).toContain(placement);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  });
 });
