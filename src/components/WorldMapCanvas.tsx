@@ -191,9 +191,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const globeScaleRef = useRef<number>(initialGlobeScaleRef.current);
   const globeOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const globeOffsetFrameRef = useRef<number | null>(null);
-  globeRotationRef.current = globeRotation;
-  globeScaleRef.current = globeScale;
-  globeOffsetRef.current = globeOffset;
 
   const globeDragSessionRef = useRef<{
     pointerId: number;
@@ -202,6 +199,13 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     startX: number;
     startY: number;
     moved: boolean;
+  } | null>(null);
+  const activeGlobePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const globePinchSessionRef = useRef<{
+    startDist: number;
+    startScale: number;
+    lastMidX: number;
+    lastMidY: number;
   } | null>(null);
   const globePendingFrameRef = useRef<number | null>(null);
   const globeZoomPendingFrameRef = useRef<number | null>(null);
@@ -374,6 +378,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     setIsPanning(false);
     setIsSpinning(false);
     globeDragSessionRef.current = null;
+    globePinchSessionRef.current = null;
+    activeGlobePointersRef.current.clear();
   }, [isGlobe]);
 
   const projectMapPointToScreen = useCallback(
@@ -611,6 +617,54 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     };
 
     const onWindowPointerMove = (e: PointerEvent) => {
+      const activePointers = activeGlobePointersRef.current;
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+
+      // Multi-touch pinch-to-zoom (with gentle midpoint drag spin)
+      const pinch = globePinchSessionRef.current;
+      if (pinch && activePointers.size >= 2) {
+        const [p1, p2] = Array.from(activePointers.values());
+        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (dist > 4) {
+          const nextScale = Math.max(
+            MIN_GLOBE_SCALE,
+            Math.min(MAX_GLOBE_SCALE, pinch.startScale * (dist / pinch.startDist)),
+          );
+          globeScaleRef.current = nextScale;
+          if (globeZoomPendingFrameRef.current === null) {
+            globeZoomPendingFrameRef.current = window.requestAnimationFrame(() => {
+              globeZoomPendingFrameRef.current = null;
+              setGlobeScale(globeScaleRef.current);
+            });
+          }
+        }
+
+        const midX = (p1.x + p2.x) / 2;
+        const midY = (p1.y + p2.y) / 2;
+        const dx = midX - pinch.lastMidX;
+        const dy = midY - pinch.lastMidY;
+        pinch.lastMidX = midX;
+        pinch.lastMidY = midY;
+
+        if (Math.hypot(dx, dy) > 0.25) {
+          const sensitivity = (0.32 * BASE_GLOBE_SCALE) / globeScaleRef.current;
+          const [curLon, curLat] = globeRotationRef.current;
+          globeRotationRef.current = [
+            normalizeLongitude(curLon + dx * sensitivity),
+            clampLatitude(curLat - dy * sensitivity),
+          ];
+          if (globePendingFrameRef.current === null) {
+            globePendingFrameRef.current = window.requestAnimationFrame(() => {
+              globePendingFrameRef.current = null;
+              setGlobeRotation([...globeRotationRef.current]);
+            });
+          }
+        }
+        return;
+      }
+
       const session = globeDragSessionRef.current;
       if (!session || e.pointerId !== session.pointerId) return;
 
@@ -645,19 +699,97 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     };
 
     const endSpin = (e: PointerEvent) => {
+      const activePointers = activeGlobePointersRef.current;
+      activePointers.delete(e.pointerId);
+
+      if (globePinchSessionRef.current) {
+        if (activePointers.size >= 2) {
+          // Re-anchor pinch to the remaining two fingers cleanly
+          const [p1, p2] = Array.from(activePointers.values());
+          globePinchSessionRef.current = {
+            startDist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+            startScale: globeScaleRef.current,
+            lastMidX: (p1.x + p2.x) / 2,
+            lastMidY: (p1.y + p2.y) / 2,
+          };
+          return;
+        }
+
+        globePinchSessionRef.current = null;
+        if (activePointers.size === 1) {
+          // Seamless handoff to the remaining single finger without jumping or triggering a click
+          const [remainingId, pos] = Array.from(activePointers.entries())[0];
+          globeDragSessionRef.current = {
+            pointerId: remainingId,
+            lastX: pos.x,
+            lastY: pos.y,
+            startX: pos.x,
+            startY: pos.y,
+            moved: true,
+          };
+          return;
+        }
+
+        globeDragSessionRef.current = null;
+        setIsSpinning(false);
+        return;
+      }
+
       const session = globeDragSessionRef.current;
       if (!session || e.pointerId !== session.pointerId) return;
       globeDragSessionRef.current = null;
       setIsSpinning(false);
     };
 
+    const onGlobePointerDown = (e: PointerEvent) => {
+      if (!(e.pointerType === 'touch' || (e.button === 0 && !e.metaKey && !e.ctrlKey))) return;
+      cancelTransformAnimation();
+      const activePointers = activeGlobePointersRef.current;
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointers.size >= 2) {
+        // Transition cleanly into two-finger pinch-to-zoom
+        cancelLongPress();
+        didPanDuringGestureRef.current = true;
+        globeDragSessionRef.current = null;
+        const [p1, p2] = Array.from(activePointers.values());
+        globePinchSessionRef.current = {
+          startDist: Math.max(10, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+          startScale: globeScaleRef.current,
+          lastMidX: (p1.x + p2.x) / 2,
+          lastMidY: (p1.y + p2.y) / 2,
+        };
+        setIsSpinning(true);
+        setHoverPill(null);
+        return;
+      }
+
+      didPanDuringGestureRef.current = false;
+      globeDragSessionRef.current = {
+        pointerId: e.pointerId,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+      };
+    };
+
+    const preventGesture = (e: Event) => {
+      e.preventDefault();
+    };
+
     svgEl.addEventListener('wheel', onWheel, { passive: false });
+    svgEl.addEventListener('pointerdown', onGlobePointerDown);
+    svgEl.addEventListener('gesturestart', preventGesture);
     window.addEventListener('pointermove', onWindowPointerMove);
     window.addEventListener('pointerup', endSpin);
     window.addEventListener('pointercancel', endSpin);
 
     return () => {
       svgEl.removeEventListener('wheel', onWheel);
+      svgEl.removeEventListener('pointerdown', onGlobePointerDown);
+      svgEl.removeEventListener('gesturestart', preventGesture);
       window.removeEventListener('pointermove', onWindowPointerMove);
       window.removeEventListener('pointerup', endSpin);
       window.removeEventListener('pointercancel', endSpin);
@@ -1021,18 +1153,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
 
   const handleSvgPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     svgPointerDownPosRef.current = { x: e.clientX, y: e.clientY };
-    didPanDuringGestureRef.current = false;
-
-    if (isGlobe && e.button === 0 && !e.metaKey && !e.ctrlKey) {
-      cancelTransformAnimation();
-      globeDragSessionRef.current = {
-        pointerId: e.pointerId,
-        lastX: e.clientX,
-        lastY: e.clientY,
-        startX: e.clientX,
-        startY: e.clientY,
-        moved: false,
-      };
+    if (!isGlobe) {
+      didPanDuringGestureRef.current = false;
     }
   };
 

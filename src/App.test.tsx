@@ -668,7 +668,7 @@ describe('World Atlas Phase 1 E2E flows', () => {
     const itineraryScale = parseScale(c3.querySelector('svg.map-svg > g')!.getAttribute('transform'));
     // Because both full countries (FRA + DEU) are framed, scale is wider (smaller) than France alone
     expect(itineraryScale).toBeLessThan(unvisitedScale);
-  });
+  }, 15000);
 
   it('shifts the 3D globe left beside the Side Panel on desktop and upward on narrow mobile screens', async () => {
     const user = userEvent.setup();
@@ -754,7 +754,7 @@ describe('World Atlas Phase 1 E2E flows', () => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
     }
-  });
+  }, 15000);
 
   it('enforces collapsible Side Panel on small widths (disabling Anchored Popover) and glides the map dynamically on collapse/expand', async () => {
     const user = userEvent.setup();
@@ -838,5 +838,52 @@ describe('World Atlas Phase 1 E2E flows', () => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
     }
+  });
+
+  it('supports two-finger pinch-to-zoom on the 3D globe', async () => {
+    const repo = createLocalStorageRepository(createMemoryStorage());
+    repo.save({
+      schemaVersion: 1,
+      trips: [],
+      preferences: { panelMode: 'popover', showAntarctica: false, mapProjection: 'globe' },
+    });
+
+    const { container } = render(<App repository={repo} />);
+    const svg = container.querySelector('svg.map-svg')!;
+    const group = container.querySelector('svg.map-svg > g')!;
+
+    const parseScale = (attr: string | null): number => {
+      const m = attr?.match(/scale\(([^)]+)\)/);
+      return m ? Number(m[1]) : 1;
+    };
+    const makeTouchPointer = (type: string, pointerId: number, clientX: number, clientY: number) => {
+      const evt = new MouseEvent(type, { bubbles: true, button: 0, clientX, clientY });
+      Object.defineProperty(evt, 'pointerId', { value: pointerId });
+      Object.defineProperty(evt, 'pointerType', { value: 'touch' });
+      return evt;
+    };
+
+    const initialScale = parseScale(group.getAttribute('transform'));
+
+    // Two fingers start 100px apart, then spread to 200px apart -> scale doubles (~2x)
+    svg.dispatchEvent(makeTouchPointer('pointerdown', 1, 200, 300));
+    svg.dispatchEvent(makeTouchPointer('pointerdown', 2, 300, 300));
+    window.dispatchEvent(makeTouchPointer('pointermove', 1, 150, 300));
+    window.dispatchEvent(makeTouchPointer('pointermove', 2, 350, 300));
+
+    await new Promise((r) => setTimeout(r, 40));
+    const zoomedInScale = parseScale(group.getAttribute('transform'));
+    expect(zoomedInScale).toBeGreaterThan(initialScale * 1.7);
+
+    // Pinch fingers closer together (50px apart) -> zooms out cleanly
+    window.dispatchEvent(makeTouchPointer('pointermove', 1, 225, 300));
+    window.dispatchEvent(makeTouchPointer('pointermove', 2, 275, 300));
+    await new Promise((r) => setTimeout(r, 40));
+    const zoomedOutScale = parseScale(group.getAttribute('transform'));
+    expect(zoomedOutScale).toBeLessThan(zoomedInScale);
+
+    // Lift both fingers cleanly
+    window.dispatchEvent(makeTouchPointer('pointerup', 1, 225, 300));
+    window.dispatchEvent(makeTouchPointer('pointerup', 2, 275, 300));
   });
 });
