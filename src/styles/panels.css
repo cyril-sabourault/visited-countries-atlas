@@ -1090,6 +1090,11 @@ button.trip-country-pill:hover {
   animation: drawer-slide-in var(--duration-normal) var(--ease-out-quart);
 }
 
+/* Settings drawer always stacks above trip panels (Side Panel: 35, Anchored Popover: 36) */
+.drawer-settings {
+  z-index: 45;
+}
+
 @keyframes drawer-slide-in {
   from {
     opacity: 0;

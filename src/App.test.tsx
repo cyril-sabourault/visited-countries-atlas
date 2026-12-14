@@ -1000,4 +1000,49 @@ describe('World Atlas Phase 1 E2E flows', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
     }
   }, 15000);
+
+  it('toggles HUD counter on brand click on small screens and applies upmost search & settings stacking classes', async () => {
+    const user = userEvent.setup();
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+
+    try {
+      const repo = createLocalStorageRepository(createMemoryStorage());
+      const { container } = render(<App repository={repo} />);
+
+      // On small screens (< 640px), counter is hidden by default and brand button toggles it
+      const counter = container.querySelector('.hud-counter')!;
+      expect(counter).toHaveAttribute('hidden');
+
+      const brandBtn = screen.getByRole('button', { name: 'Atlas' });
+      expect(brandBtn).toHaveAttribute('aria-expanded', 'false');
+
+      await user.click(brandBtn);
+      expect(brandBtn).toHaveAttribute('aria-expanded', 'true');
+      expect(counter).not.toHaveAttribute('hidden');
+      expect(container.querySelector('.hud-top-left')).toHaveClass('is-counter-open');
+
+      await user.click(brandBtn);
+      expect(brandBtn).toHaveAttribute('aria-expanded', 'false');
+      expect(counter).toHaveAttribute('hidden');
+
+      // Settings drawer carries .drawer-settings so it stacks above trip panels
+      await user.click(screen.getByRole('button', { name: 'Settings' }));
+      expect(screen.getByRole('dialog', { name: 'Settings' })).toHaveClass('drawer-settings');
+
+      // Expanding search marks both .search-shell (.is-open) and .hud-top-right (.is-search-open) for upmost z-index & mobile centering
+      await user.click(screen.getByRole('button', { name: 'Search countries and territories' }));
+      expect(container.querySelector('.search-shell')).toHaveClass('is-open');
+      expect(container.querySelector('.hud-top-right')).toHaveClass('is-search-open');
+
+      await user.keyboard('{Escape}');
+      expect(container.querySelector('.search-shell')).not.toHaveClass('is-open');
+      expect(container.querySelector('.hud-top-right')).not.toHaveClass('is-search-open');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  });
 });

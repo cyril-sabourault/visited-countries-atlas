@@ -9,11 +9,19 @@ function normalizeQuery(str: string): string {
     .trim();
 }
 
-export function CountrySearch() {
+interface CountrySearchProps {
+  onOpenChange?: (open: boolean) => void;
+}
+
+export function CountrySearch({ onOpenChange }: CountrySearchProps = {}) {
   const { worldMap, visitedCodes, selectCountry } = useAtlas();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    onOpenChange?.(open);
+  }, [onOpenChange, open]);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -96,7 +104,7 @@ export function CountrySearch() {
   };
 
   return (
-    <search className="search-shell" ref={shellRef}>
+    <search className={`search-shell${open ? ' is-open' : ''}`} ref={shellRef}>
       {!open ? (
         <div className="hud-pill-group">
           <button

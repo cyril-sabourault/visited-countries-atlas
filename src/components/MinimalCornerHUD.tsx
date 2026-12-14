@@ -1,4 +1,6 @@
+import { useEffect, useId, useState } from 'react';
 import { useAtlas } from '../state/AtlasContext';
+import { useIsSmallViewport } from '../utils/viewport';
 import { CountrySearch } from './CountrySearch';
 import { UserAvatar } from './UserAvatar';
 
@@ -28,12 +30,44 @@ export function MinimalCornerHUD({
     dismissStorageWarning,
   } = useAtlas();
 
+  const isSmallViewport = useIsSmallViewport();
+  const [mobileCounterOpen, setMobileCounterOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const counterId = useId();
+
+  useEffect(() => {
+    if (!isSmallViewport) {
+      setMobileCounterOpen(false);
+    }
+  }, [isSmallViewport]);
+
+  const showCounter = !isSmallViewport || mobileCounterOpen;
+
   return (
     <>
       {/* Top-Left: Quiet Editorial Title & Visited Counter */}
-      <header className="hud-top-left">
-        <h1 className="hud-brand">Atlas</h1>
-        <span className="hud-counter" aria-live="polite">
+      <header className={`hud-top-left${isSmallViewport && mobileCounterOpen ? ' is-counter-open' : ''}`}>
+        <h1 className="hud-brand">
+          {isSmallViewport ? (
+            <button
+              type="button"
+              className="hud-brand-btn"
+              aria-expanded={mobileCounterOpen}
+              aria-controls={counterId}
+              onClick={() => setMobileCounterOpen((v) => !v)}
+            >
+              Atlas
+            </button>
+          ) : (
+            'Atlas'
+          )}
+        </h1>
+        <span
+          id={counterId}
+          className="hud-counter"
+          aria-live="polite"
+          hidden={!showCounter}
+        >
           {visitedVisibleCount === 0 ? (
             'Click any country to begin'
           ) : (
@@ -46,8 +80,11 @@ export function MinimalCornerHUD({
       </header>
 
       {/* Top-Right: Search, All Trips, and Sign-in/Settings or User Avatar */}
-      <nav className="hud-top-right" aria-label="Atlas controls">
-        <CountrySearch />
+      <nav
+        className={`hud-top-right${searchOpen ? ' is-search-open' : ''}`}
+        aria-label="Atlas controls"
+      >
+        <CountrySearch onOpenChange={setSearchOpen} />
 
         <div className="hud-pill-group">
           <button

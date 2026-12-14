@@ -239,7 +239,7 @@ export function SettingsDrawer() {
         id="settings-drawer"
         role="dialog"
         aria-labelledby={headingId}
-        className="panel-shell drawer-left"
+        className="panel-shell drawer-left drawer-settings"
       >
         <header className="panel-header">
           <div className="panel-title-wrap">
