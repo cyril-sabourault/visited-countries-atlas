@@ -561,4 +561,66 @@ describe('World Atlas Phase 1 E2E flows', () => {
 
     expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
   });
+
+  it('smoothly zooms onto an unvisited country, shifts center for Side Panel, and zooms out to fit cross-country stopover itineraries', async () => {
+    const user = userEvent.setup();
+    const parseScale = (transformAttr: string | null): number => {
+      const m = transformAttr?.match(/scale\(([^)]+)\)/);
+      return m ? Number(m[1]) : 1;
+    };
+    const parseTranslateX = (transformAttr: string | null): number => {
+      const m = transformAttr?.match(/translate\(([^,]+),/);
+      return m ? Number(m[1]) : 0;
+    };
+
+    // 1. Unvisited France in Popover mode -> zooms in significantly
+    const repoPopover = createLocalStorageRepository(createMemoryStorage());
+    const { container: c1, unmount: u1 } = render(<App repository={repoPopover} />);
+    await user.click(c1.querySelector('path[data-country-code="FRA"]')!);
+    await new Promise((r) => setTimeout(r, 980));
+    const popoverTransform = c1.querySelector('svg.map-svg > g')!.getAttribute('transform');
+    const unvisitedScale = parseScale(popoverTransform);
+    const popoverTx = parseTranslateX(popoverTransform);
+    expect(unvisitedScale).toBeGreaterThan(2.5);
+    u1();
+
+    // 2. Unvisited France in Side Panel mode -> centers further left in available horizontal view
+    const repoSide = createLocalStorageRepository(createMemoryStorage());
+    repoSide.save({
+      schemaVersion: 1,
+      trips: [],
+      preferences: { panelMode: 'side-panel', showAntarctica: false, mapProjection: 'flat' },
+    });
+    const { container: c2, unmount: u2 } = render(<App repository={repoSide} />);
+    await user.click(c2.querySelector('path[data-country-code="FRA"]')!);
+    await new Promise((r) => setTimeout(r, 980));
+    const sideTransform = c2.querySelector('svg.map-svg > g')!.getAttribute('transform');
+    expect(parseTranslateX(sideTransform)).toBeLessThan(popoverTx);
+    u2();
+
+    // 3. Visited France with cross-country stopovers (Paris -> Tokyo) -> zooms out to fit full itinerary
+    const repoItinerary = createLocalStorageRepository(createMemoryStorage());
+    repoItinerary.save({
+      schemaVersion: 1,
+      trips: [
+        {
+          id: 'eurasia-trip',
+          countryCodes: ['FRA', 'JPN'],
+          notes: 'Paris to Tokyo',
+          stopovers: [
+            { id: 's1', name: 'Paris', countryCode: 'FRA', lon: 2.3522, lat: 48.8566 },
+            { id: 's2', name: 'Tokyo', countryCode: 'JPN', lon: 139.6917, lat: 35.6895 },
+          ],
+          createdAt: '2025-01-01T00:00:00Z',
+          updatedAt: '2025-01-01T00:00:00Z',
+        },
+      ],
+      preferences: { panelMode: 'popover', showAntarctica: false, mapProjection: 'flat' },
+    });
+    const { container: c3 } = render(<App repository={repoItinerary} />);
+    await user.click(c3.querySelector('path[data-country-code="FRA"]')!);
+    await new Promise((r) => setTimeout(r, 980));
+    const itineraryScale = parseScale(c3.querySelector('svg.map-svg > g')!.getAttribute('transform'));
+    expect(itineraryScale).toBeLessThan(unvisitedScale);
+  });
 });

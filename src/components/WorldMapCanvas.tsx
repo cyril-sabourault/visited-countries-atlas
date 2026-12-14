@@ -11,12 +11,18 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import type { TripStopover } from '../domain/types';
 import {
   BASE_GLOBE_SCALE,
   projectGlobeWorldMap,
   type ProjectedCountry,
 } from '../map/worldData';
 import { useAtlas } from '../state/AtlasContext';
+import {
+  computeFlatFocusTransform,
+  computeGlobeFocusForPoints,
+  type MapBox,
+} from '../utils/cameraFraming';
 import type { AnchorBounds } from '../utils/popoverPosition';
 
 export interface WorldMapHandle {
@@ -32,6 +38,8 @@ interface HoverPillState {
 }
 
 const LONG_PRESS_MS = 450;
+const FOCUS_ANIMATION_MS = 900;
+const RESET_ANIMATION_MS = 850;
 const DEFAULT_TRANSFORM = zoomIdentity.translate(-238, -76).scale(1.3);
 const DEFAULT_GLOBE_ROTATION: [number, number] = [-12, -24];
 const MIN_GLOBE_SCALE = 220;
@@ -48,6 +56,7 @@ function normalizeLongitude(lon: number): number {
 export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas(_props, ref) {
   const {
     worldMap,
+    trips,
     preferences,
     visitedCodes,
     tripsByCountry,
@@ -81,6 +90,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   // Flat 2D pan/zoom state
   const [transform, setTransform] = useState<ZoomTransform>(DEFAULT_TRANSFORM);
   const [isPanning, setIsPanning] = useState(false);
+  const [isAnimatingFlat, setIsAnimatingFlat] = useState(false);
 
   // 3D Globe rotation & scale state
   const [globeRotation, setGlobeRotation] = useState<[number, number]>(DEFAULT_GLOBE_ROTATION);
@@ -154,6 +164,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       window.cancelAnimationFrame(animationFrameRef.current);
       animationFrameRef.current = null;
     }
+    setIsAnimatingFlat(false);
     setIsAnimatingGlobe(false);
   }, []);
 
@@ -180,7 +191,11 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   }, [isGlobe]);
 
   const projectMapPointToScreen = useCallback(
-    (mapX: number, mapY: number): { x: number; y: number } | null => {
+    (
+      mapX: number,
+      mapY: number,
+      transformOverride?: ZoomTransform,
+    ): { x: number; y: number } | null => {
       const svg = svgRef.current;
       if (!svg) return null;
       const rect = svg.getBoundingClientRect();
@@ -193,6 +208,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       const offsetY = (rect.height - activeMap.height * fitScale) / 2;
 
       const getCurrentTransform = () => {
+        if (transformOverride && !isGlobe) return transformOverride;
         if (!isGlobe) return transformRef.current;
         const k = globeScaleRef.current / BASE_GLOBE_SCALE;
         return zoomIdentity
@@ -241,7 +257,10 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   );
 
   const computeScreenBoundsForCountries = useCallback(
-    (countries: ProjectedCountry[]): AnchorBounds | null => {
+    (
+      countries: ProjectedCountry[],
+      transformOverride?: ZoomTransform,
+    ): AnchorBounds | null => {
       if (countries.length === 0) return null;
 
       let minX = Infinity;
@@ -264,8 +283,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
 
       if (!Number.isFinite(minX)) return null;
 
-      const topLeft = projectMapPointToScreen(minX, minY);
-      const bottomRight = projectMapPointToScreen(maxX, maxY);
+      const topLeft = projectMapPointToScreen(minX, minY, transformOverride);
+      const bottomRight = projectMapPointToScreen(maxX, maxY, transformOverride);
       if (!topLeft || !bottomRight) return null;
 
       return {
@@ -277,12 +296,20 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         cy: (topLeft.y + bottomRight.y) / 2,
       };
     },
-    [activeMap.width, isGlobe, projectMapPointToScreen],
+    [activeMap, isGlobe, projectMapPointToScreen],
   );
 
   // Sync popover anchor bounding box whenever selection, view, or viewport settles
   useEffect(() => {
-    if (!panelOpen || selectedCountries.length === 0 || isSpinning || isAnimatingGlobe) return;
+    if (
+      !panelOpen ||
+      selectedCountries.length === 0 ||
+      isSpinning ||
+      isAnimatingGlobe ||
+      isAnimatingFlat
+    ) {
+      return;
+    }
 
     const visibleSelected = selectedCountries
       .map((c) => activeMap.byCode.get(c.code))
@@ -302,6 +329,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     computeScreenBoundsForCountries,
     globeRotation,
     globeScale,
+    isAnimatingFlat,
     isAnimatingGlobe,
     isSpinning,
     panelOpen,
@@ -324,8 +352,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         return !event.button;
       })
       .translateExtent([
-        [-worldMap.width * 0.25, -worldMap.height * 0.25],
-        [worldMap.width * 1.25, worldMap.height * 1.25],
+        [-worldMap.width * 0.45, -worldMap.height * 0.35],
+        [worldMap.width * 1.45, worldMap.height * 1.35],
       ])
       .on('start', (event) => {
         if (event.sourceEvent) {
@@ -446,7 +474,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   }, [cancelLongPress, cancelTransformAnimation, isGlobe]);
 
   const applyTransform = useCallback(
-    (next: ZoomTransform, animate = false) => {
+    (next: ZoomTransform, animate = false, duration = 480) => {
       const svgEl = svgRef.current;
       const behavior = zoomBehaviorRef.current;
       if (!svgEl || !behavior) return;
@@ -465,8 +493,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       }
 
       const start = transformRef.current;
-      const duration = 300;
       let startTime: number | null = null;
+      setIsAnimatingFlat(true);
 
       const step = (now: number) => {
         if (startTime === null) startTime = now;
@@ -484,6 +512,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           animationFrameRef.current = window.requestAnimationFrame(step);
         } else {
           animationFrameRef.current = null;
+          setIsAnimatingFlat(false);
         }
       };
 
@@ -493,7 +522,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   );
 
   const animateGlobeTo = useCallback(
-    (targetRotation: [number, number], targetScale: number) => {
+    (targetRotation: [number, number], targetScale: number, duration = 560) => {
       cancelTransformAnimation();
 
       const prefersReduced =
@@ -514,7 +543,6 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       const deltaLat = targetRotation[1] - startLat;
       const deltaScale = targetScale - startScale;
 
-      const duration = 360;
       let startTime: number | null = null;
       const isRotating = Math.abs(deltaLon) > 0.01 || Math.abs(deltaLat) > 0.01;
       if (isRotating) {
@@ -591,64 +619,141 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       },
       resetView: () => {
         if (isGlobe) {
-          animateGlobeTo(DEFAULT_GLOBE_ROTATION, BASE_GLOBE_SCALE);
+          animateGlobeTo(DEFAULT_GLOBE_ROTATION, BASE_GLOBE_SCALE, RESET_ANIMATION_MS);
           return;
         }
-        applyTransform(DEFAULT_TRANSFORM, true);
+        applyTransform(DEFAULT_TRANSFORM, true, RESET_ANIMATION_MS);
       },
     }),
     [animateGlobeTo, applyTransform, isGlobe, worldMap.height, worldMap.width],
   );
 
+  // Smoothly center & zoom on selected country(ies), expanding to fit the full stopover
+  // itinerary (even across other countries) when registered trips include stopovers, and
+  // centering horizontally inside the available view when the Side Panel is active.
+  const focusSelection = useCallback(
+    (countryCodes: string[], duration = FOCUS_ANIMATION_MS): ZoomTransform | null => {
+      const items = countryCodes
+        .map((code) => worldMap.byCode.get(code))
+        .filter((c): c is ProjectedCountry => Boolean(c));
+      if (items.length === 0) return null;
+
+      const codeSet = new Set(countryCodes);
+      const matchingStopovers: TripStopover[] = [];
+      for (const trip of trips) {
+        const stops = trip.stopovers;
+        if (!stops || stops.length === 0) continue;
+        const touches =
+          trip.countryCodes.some((c) => codeSet.has(c)) ||
+          stops.some((s) => codeSet.has(s.countryCode));
+        if (touches) {
+          matchingStopovers.push(...stops);
+        }
+      }
+
+      if (isGlobe) {
+        const points: Array<[number, number]> =
+          matchingStopovers.length >= 2
+            ? matchingStopovers.map((s) => [s.lon, s.lat])
+            : items.map((c) => c.geoCentroid);
+        const fallbackArea = items.length === 1 ? items[0].area : 2500;
+        const target = computeGlobeFocusForPoints(
+          points,
+          BASE_GLOBE_SCALE,
+          MIN_GLOBE_SCALE,
+          MAX_GLOBE_SCALE,
+          fallbackArea,
+        );
+        animateGlobeTo(target.rotation, target.scale, duration);
+        return null;
+      }
+
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+
+      for (const item of items) {
+        const [[x0, y0], [x1, y1]] =
+          item.bounds[1][0] - item.bounds[0][0] > worldMap.width * 0.65
+            ? item.primaryBounds
+            : item.bounds;
+        if (x0 < minX) minX = x0;
+        if (y0 < minY) minY = y0;
+        if (x1 > maxX) maxX = x1;
+        if (y1 > maxY) maxY = y1;
+      }
+
+      const countryBox: MapBox = { minX, minY, maxX, maxY };
+      let targetBox: MapBox = countryBox;
+      let fillRatio = 0.64;
+
+      if (matchingStopovers.length >= 2) {
+        let sMinX = Infinity;
+        let sMinY = Infinity;
+        let sMaxX = -Infinity;
+        let sMaxY = -Infinity;
+        for (const stop of matchingStopovers) {
+          const pt = worldMap.projectPoint(stop.lon, stop.lat);
+          if (!pt) continue;
+          if (pt[0] < sMinX) sMinX = pt[0];
+          if (pt[1] < sMinY) sMinY = pt[1];
+          if (pt[0] > sMaxX) sMaxX = pt[0];
+          if (pt[1] > sMaxY) sMaxY = pt[1];
+        }
+        if (Number.isFinite(sMinX)) {
+          // Small padding around stopover dots so city labels sit comfortably inside view
+          const pad = 8;
+          targetBox = {
+            minX: sMinX - pad,
+            minY: sMinY - pad,
+            maxX: sMaxX + pad,
+            maxY: sMaxY + pad,
+          };
+          fillRatio = 0.62;
+        }
+      } else if (matchingStopovers.length === 1) {
+        const pt = worldMap.projectPoint(matchingStopovers[0].lon, matchingStopovers[0].lat);
+        if (pt) {
+          targetBox = {
+            minX: Math.min(countryBox.minX, pt[0] - 8),
+            minY: Math.min(countryBox.minY, pt[1] - 8),
+            maxX: Math.max(countryBox.maxX, pt[0] + 8),
+            maxY: Math.max(countryBox.maxY, pt[1] + 8),
+          };
+          fillRatio = 0.62;
+        }
+      }
+
+      const rect = svgRef.current?.getBoundingClientRect();
+      const viewport = {
+        width: rect && rect.width > 0 ? rect.width : window.innerWidth || worldMap.width,
+        height: rect && rect.height > 0 ? rect.height : window.innerHeight || worldMap.height,
+      };
+      const sidePanelOpen = preferences.panelMode === 'side-panel';
+
+      const next = computeFlatFocusTransform({
+        mapWidth: worldMap.width,
+        mapHeight: worldMap.height,
+        viewport,
+        sidePanelOpen,
+        targetBox,
+        fillRatio,
+        minScale: 1,
+        maxScale: 9,
+      });
+
+      applyTransform(next, true, duration);
+      return next;
+    },
+    [animateGlobeTo, applyTransform, isGlobe, preferences.panelMode, trips, worldMap],
+  );
+
   // Focus/spin to country(ies) triggered by Search or "All Trips"
   useEffect(() => {
     if (!focusRequest || focusRequest.countryCodes.length === 0) return;
-
-    const items = focusRequest.countryCodes
-      .map((code) => worldMap.byCode.get(code))
-      .filter((c): c is ProjectedCountry => Boolean(c));
-    if (items.length === 0) return;
-
-    if (isGlobe) {
-      const avgLon = items.reduce((s, c) => s + c.geoCentroid[0], 0) / items.length;
-      const avgLat = items.reduce((s, c) => s + c.geoCentroid[1], 0) / items.length;
-      const targetScale = items.length === 1 && items[0].area < 250 ? 640 : 440;
-      animateGlobeTo([normalizeLongitude(-avgLon), clampLatitude(-avgLat)], targetScale);
-      return;
-    }
-
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-
-    for (const item of items) {
-      const [[x0, y0], [x1, y1]] =
-        item.bounds[1][0] - item.bounds[0][0] > worldMap.width * 0.65
-          ? item.primaryBounds
-          : item.bounds;
-      if (x0 < minX) minX = x0;
-      if (y0 < minY) minY = y0;
-      if (x1 > maxX) maxX = x1;
-      if (y1 > maxY) maxY = y1;
-    }
-
-    const bw = Math.max(maxX - minX, 16);
-    const bh = Math.max(maxY - minY, 16);
-    const centerX = (minX + maxX) / 2;
-    const centerY = (minY + maxY) / 2;
-
-    const desiredK = Math.min(
-      8.5,
-      Math.max(2.0, 0.36 / Math.max(bw / worldMap.width, bh / worldMap.height)),
-    );
-    const targetX = worldMap.width * 0.45;
-    const targetY = worldMap.height * 0.5;
-    const next = zoomIdentity
-      .translate(targetX - centerX * desiredK, targetY - centerY * desiredK)
-      .scale(desiredK);
-    applyTransform(next, true);
-  }, [animateGlobeTo, applyTransform, focusRequest, isGlobe, worldMap]);
+    focusSelection(focusRequest.countryCodes, FOCUS_ANIMATION_MS);
+  }, [focusRequest, focusSelection]);
 
   const handleSvgPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     svgPointerDownPosRef.current = { x: e.clientX, y: e.clientY };
@@ -754,14 +859,16 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       return;
     }
 
-    const bounds = computeScreenBoundsForCountries([country]) ?? {
-      left: e.clientX - 10,
-      top: e.clientY - 10,
-      right: e.clientX + 10,
-      bottom: e.clientY + 10,
-      cx: e.clientX,
-      cy: e.clientY,
-    };
+    const targetTransform = focusSelection([country.code], FOCUS_ANIMATION_MS);
+    const bounds =
+      computeScreenBoundsForCountries([country], targetTransform ?? undefined) ?? {
+        left: e.clientX - 10,
+        top: e.clientY - 10,
+        right: e.clientX + 10,
+        bottom: e.clientY + 10,
+        cx: e.clientX,
+        cy: e.clientY,
+      };
     selectCountry(country.code, bounds, false);
   };
 
