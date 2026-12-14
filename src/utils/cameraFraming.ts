@@ -15,6 +15,8 @@ export interface MapBox {
 export interface PanelLayoutState {
   sidePanelOpen: boolean;
   leftDrawerOpen?: boolean;
+  /** Live rendered height (+ bottom margin) of the mobile bottom-sheet panel in px. */
+  mobileBottomOccupied?: number;
 }
 
 export interface FlatFocusOptions {
@@ -23,6 +25,7 @@ export interface FlatFocusOptions {
   viewport: ViewportRect;
   sidePanelOpen: boolean;
   leftDrawerOpen?: boolean;
+  mobileBottomOccupied?: number;
   targetBox: MapBox;
   /** Fraction of available viewport width/height the target box should fill (default 0.64). */
   fillRatio?: number;
@@ -59,17 +62,22 @@ export function getAvailableScreenRect(
 ): AvailableScreenRect {
   const sidePanelOpen = typeof panels === 'boolean' ? panels : panels.sidePanelOpen;
   const leftDrawerOpen = typeof panels === 'boolean' ? false : Boolean(panels.leftDrawerOpen);
+  const mobileBottomOccupied =
+    typeof panels === 'boolean' ? 0 : Math.max(0, panels.mobileBottomOccupied ?? 0);
 
   const top = 74;
 
   if (viewport.width < SIDE_PANEL_BREAKPOINT) {
     const left = 16;
     const right = Math.max(left + 120, viewport.width - 16);
-    const bottom = sidePanelOpen
-      ? Math.max(top + 120, viewport.height * 0.52)
-      : Math.max(top + 120, viewport.height - 28);
+    const occupiedBottom = sidePanelOpen
+      ? mobileBottomOccupied > 0
+        ? mobileBottomOccupied + 16
+        : viewport.height * 0.46
+      : 28;
+    const bottom = Math.max(top + 100, viewport.height - occupiedBottom);
     const width = Math.max(120, right - left);
-    const height = Math.max(120, bottom - top);
+    const height = Math.max(100, bottom - top);
     return {
       left,
       top,
@@ -124,6 +132,7 @@ export function computeFlatFocusTransform({
   viewport,
   sidePanelOpen,
   leftDrawerOpen = false,
+  mobileBottomOccupied = 0,
   targetBox,
   fillRatio = 0.64,
   minScale = 1,
@@ -138,7 +147,7 @@ export function computeFlatFocusTransform({
 
   const avail = getAvailableScreenRect(
     { width: safeW, height: safeH },
-    { sidePanelOpen, leftDrawerOpen },
+    { sidePanelOpen, leftDrawerOpen, mobileBottomOccupied },
   );
 
   // Convert available screen rectangle & its center into SVG viewBox coordinates
@@ -277,15 +286,16 @@ export function computeGlobeFocusForPoints(
 export interface GlobePanelState {
   sidePanelVisible: boolean;
   allTripsOpen?: boolean;
+  /** Live rendered height (+ bottom margin) of the mobile bottom-sheet panel in px. */
+  mobileBottomOccupied?: number;
 }
 
 /**
  * Computes the SVG viewBox translation offset to move the whole 3D globe into the
  * unobstructed area when panels are open:
- * - Desktop (>= 640px): centers horizontally between any open left "All Trips" drawer and
- *   right Side Panel (shifting right when only All Trips is open, left when only Side Panel
- *   is open, and centered in the middle gap when both are open).
- * - Mobile (< 640px): shifts upward above the bottom-sheet Side Panel when open.
+ * - Desktop (>= 640px): centers horizontally between any open left "All Trips" / Settings drawer
+ *   and right Side Panel.
+ * - Mobile (< 640px): dynamically centers the globe in the space available above the bottom panel.
  */
 export function computeGlobePanelOffset(
   mapWidth: number,
@@ -295,6 +305,8 @@ export function computeGlobePanelOffset(
 ): { x: number; y: number } {
   const sidePanelVisible = typeof panels === 'boolean' ? panels : panels.sidePanelVisible;
   const allTripsOpen = typeof panels === 'boolean' ? false : Boolean(panels.allTripsOpen);
+  const mobileBottomOccupied =
+    typeof panels === 'boolean' ? 0 : Math.max(0, panels.mobileBottomOccupied ?? 0);
 
   if ((!sidePanelVisible && !allTripsOpen) || viewport.width <= 0 || viewport.height <= 0) {
     return { x: 0, y: 0 };
@@ -319,8 +331,13 @@ export function computeGlobePanelOffset(
   }
 
   if (sidePanelVisible) {
-    // Narrow/mobile viewport: Side Panel docks as a bottom sheet, so lift the globe upward
-    const screenShiftY = -viewport.height * 0.22;
+    // Narrow/mobile viewport: center the globe dynamically in the space between top HUD and panel top
+    const top = 74;
+    const occupiedBottom =
+      mobileBottomOccupied > 0 ? mobileBottomOccupied + 16 : viewport.height * 0.46;
+    const availBottom = Math.max(top + 100, viewport.height - occupiedBottom);
+    const availCenterY = (top + availBottom) / 2;
+    const screenShiftY = availCenterY - viewport.height / 2;
     return { x: 0, y: screenShiftY / fitScale };
   }
 

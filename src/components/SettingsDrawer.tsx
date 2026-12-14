@@ -3,6 +3,7 @@ import { createMockTrips } from '../data/mockTrips';
 import type { MapProjectionMode, PanelMode, SyncStatus, TripRecord } from '../domain/types';
 import { useAtlas } from '../state/AtlasContext';
 import { parseAtlasImport, serializeAtlasExport } from '../storage/atlasStorage';
+import { useIsSmallViewport } from '../utils/viewport';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { ThemePillSwitch, useColorScheme } from './ThemePillSwitch';
 import { UserAvatar } from './UserAvatar';
@@ -94,6 +95,7 @@ export function SettingsDrawer() {
   const importInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { stored: storedTheme, isDark, toggle: toggleTheme } = useColorScheme();
+  const isSmallViewport = useIsSmallViewport();
 
   const [pendingAction, setPendingAction] = useState<PendingDataAction>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -463,24 +465,31 @@ export function SettingsDrawer() {
               )}
             </div>
 
-            <fieldset className="settings-radio-group">
-              <legend className="visually-hidden">Choose trip form panel presentation style</legend>
-              {PANEL_MODES.map((option) => (
-                <label key={option.value} className="settings-radio-card">
-                  <input
-                    type="radio"
-                    name="panelMode"
-                    value={option.value}
-                    checked={preferences.panelMode === option.value}
-                    onChange={() => setPanelMode(option.value)}
-                  />
-                  <span>
-                    <span className="settings-toggle-title">{option.label}</span>
-                    <span className="settings-toggle-desc">{option.description}</span>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
+            {isSmallViewport ? (
+              <p className="settings-note" style={{ marginTop: 0 }}>
+                On compact screens, trip panels automatically dock at the bottom as a collapsible
+                side panel.
+              </p>
+            ) : (
+              <fieldset className="settings-radio-group">
+                <legend className="visually-hidden">Choose trip form panel presentation style</legend>
+                {PANEL_MODES.map((option) => (
+                  <label key={option.value} className="settings-radio-card">
+                    <input
+                      type="radio"
+                      name="panelMode"
+                      value={option.value}
+                      checked={preferences.panelMode === option.value}
+                      onChange={() => setPanelMode(option.value)}
+                    />
+                    <span>
+                      <span className="settings-toggle-title">{option.label}</span>
+                      <span className="settings-toggle-desc">{option.description}</span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
           </section>
 
           <section className="settings-section" aria-labelledby="settings-storage">

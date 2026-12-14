@@ -26,6 +26,7 @@ import {
   type MapBox,
 } from '../utils/cameraFraming';
 import type { AnchorBounds } from '../utils/popoverPosition';
+import { useIsSmallViewport } from '../utils/viewport';
 
 export interface WorldMapHandle {
   zoomIn: () => void;
@@ -67,6 +68,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     selectedCountryCodes,
     selectedCountries,
     panelOpen,
+    mobilePanelHeight,
     allTripsOpen,
     settingsOpen,
     multiSelectActive,
@@ -81,6 +83,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   } = useAtlas();
 
   const isGlobe = preferences.mapProjection === 'globe';
+  const isSmallViewport = useIsSmallViewport();
+  const effectivePanelMode = isSmallViewport ? 'side-panel' : preferences.panelMode;
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const zoomBehaviorRef = useRef<ZoomBehavior<SVGSVGElement, unknown> | null>(null);
@@ -95,7 +99,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const lastFlatPanelLayoutRef = useRef<{
     sidePanelOpen: boolean;
     leftDrawerOpen: boolean;
-  }>({ sidePanelOpen: false, leftDrawerOpen: false });
+    mobileBottomOccupied: number;
+  }>({ sidePanelOpen: false, leftDrawerOpen: false, mobileBottomOccupied: 0 });
 
   // Flat 2D pan/zoom state
   const [transform, setTransform] = useState<ZoomTransform>(DEFAULT_TRANSFORM);
@@ -200,8 +205,9 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
 
   // Smoothly shift the 3D globe into the open space between panels (left drawer / right Side Panel / mobile bottom sheet)
   const isSidePanelVisible =
-    panelOpen && selectedCountries.length > 0 && preferences.panelMode === 'side-panel';
+    panelOpen && selectedCountries.length > 0 && effectivePanelMode === 'side-panel';
   const isLeftDrawerOpen = allTripsOpen || settingsOpen;
+  const activeMobileBottomOccupied = isSmallViewport && isSidePanelVisible ? mobilePanelHeight : 0;
 
   useEffect(() => {
     const cancelOffsetAnim = () => {
@@ -221,6 +227,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       return computeGlobePanelOffset(activeMap.width, activeMap.height, viewport, {
         sidePanelVisible: isSidePanelVisible,
         allTripsOpen: isLeftDrawerOpen,
+        mobileBottomOccupied: activeMobileBottomOccupied,
       });
     };
 
@@ -277,7 +284,14 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       cancelOffsetAnim();
       window.removeEventListener('resize', onResize);
     };
-  }, [activeMap.height, activeMap.width, isGlobe, isLeftDrawerOpen, isSidePanelVisible]);
+  }, [
+    activeMap.height,
+    activeMap.width,
+    activeMobileBottomOccupied,
+    isGlobe,
+    isLeftDrawerOpen,
+    isSidePanelVisible,
+  ]);
 
   // Clear hover pill cleanly when switching projections
   useEffect(() => {
@@ -833,8 +847,9 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         width: rect && rect.width > 0 ? rect.width : window.innerWidth || worldMap.width,
         height: rect && rect.height > 0 ? rect.height : window.innerHeight || worldMap.height,
       };
-      const sidePanelOpen = preferences.panelMode === 'side-panel';
+      const sidePanelOpen = effectivePanelMode === 'side-panel';
       const leftDrawerOpen = isLeftDrawerOpen;
+      const mobileBottomOccupied = isSmallViewport ? mobilePanelHeight : 0;
 
       const next = computeFlatFocusTransform({
         mapWidth: worldMap.width,
@@ -842,32 +857,37 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         viewport,
         sidePanelOpen,
         leftDrawerOpen,
+        mobileBottomOccupied,
         targetBox,
         fillRatio,
         minScale: 1,
         maxScale: MAX_FLAT_FOCUS_ZOOM,
       });
 
-      lastFlatPanelLayoutRef.current = { sidePanelOpen, leftDrawerOpen };
+      lastFlatPanelLayoutRef.current = { sidePanelOpen, leftDrawerOpen, mobileBottomOccupied };
       applyTransform(next, true, duration);
       return next;
     },
     [
       animateGlobeTo,
       applyTransform,
+      effectivePanelMode,
       isGlobe,
       isLeftDrawerOpen,
-      preferences.panelMode,
+      isSmallViewport,
+      mobilePanelHeight,
       trips,
       worldMap,
     ],
   );
 
-  // Smoothly glide the Flat 2D map into the new available center whenever panels open or close
+  // Smoothly glide the Flat 2D map into the new available center whenever panels open, close,
+  // or dynamically change height on small-width screens (e.g. collapsing/expanding the sheet)
   useEffect(() => {
     const nextLayout = {
       sidePanelOpen: isSidePanelVisible,
       leftDrawerOpen: isLeftDrawerOpen,
+      mobileBottomOccupied: activeMobileBottomOccupied,
     };
     const prevLayout = lastFlatPanelLayoutRef.current;
     lastFlatPanelLayoutRef.current = nextLayout;
@@ -875,7 +895,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     if (
       isGlobe ||
       (prevLayout.sidePanelOpen === nextLayout.sidePanelOpen &&
-        prevLayout.leftDrawerOpen === nextLayout.leftDrawerOpen)
+        prevLayout.leftDrawerOpen === nextLayout.leftDrawerOpen &&
+        prevLayout.mobileBottomOccupied === nextLayout.mobileBottomOccupied)
     ) {
       return;
     }
@@ -893,14 +914,22 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     const deltaSvgX = (nextAvail.centerX - prevAvail.centerX) / fitScale;
     const deltaSvgY = (nextAvail.centerY - prevAvail.centerY) / fitScale;
 
-    if (Math.abs(deltaSvgX) < 0.5 && Math.abs(deltaSvgY) < 0.5) return;
+    if (Math.abs(deltaSvgX) < 1.5 && Math.abs(deltaSvgY) < 1.5) return;
 
     const cur = transformRef.current;
     const shifted = zoomIdentity
       .translate(cur.x + deltaSvgX, cur.y + deltaSvgY)
       .scale(cur.k);
     applyTransform(shifted, true, 680);
-  }, [applyTransform, isGlobe, isLeftDrawerOpen, isSidePanelVisible, worldMap.height, worldMap.width]);
+  }, [
+    activeMobileBottomOccupied,
+    applyTransform,
+    isGlobe,
+    isLeftDrawerOpen,
+    isSidePanelVisible,
+    worldMap.height,
+    worldMap.width,
+  ]);
 
   // Focus/spin to country(ies) triggered by Search or "All Trips"
   useEffect(() => {

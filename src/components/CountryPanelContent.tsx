@@ -34,6 +34,7 @@ interface CountryPanelContentProps {
   headingId: string;
   headingLevel?: 1 | 2;
   panelMode: PanelMode;
+  canSwitchPanelMode?: boolean;
   onSwitchPanelMode: (mode: PanelMode) => void;
   dragHandlers?: PanelDragHandlers;
   collapsible?: boolean;
@@ -112,6 +113,7 @@ export function CountryPanelContent({
   headingId,
   headingLevel = 2,
   panelMode,
+  canSwitchPanelMode = true,
   onSwitchPanelMode,
   dragHandlers,
   collapsible = false,
@@ -606,33 +608,34 @@ export function CountryPanelContent({
         </div>
 
         <div className="panel-header-actions">
-          {panelMode === 'popover' ? (
-            <button
-              type="button"
-              className="btn-icon"
-              aria-label="Dock as side panel"
-              title="Dock as side panel"
-              onClick={() => onSwitchPanelMode('side-panel')}
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-                <rect x="3" y="4" width="18" height="16" rx="2" />
-                <path d="M15 4v16" />
-              </svg>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn-icon"
-              aria-label="Switch to anchored popover"
-              title="Switch to anchored popover"
-              onClick={() => onSwitchPanelMode('popover')}
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
-                <rect x="3" y="3" width="14" height="11" rx="2" />
-                <circle cx="18.5" cy="18.5" r="2.2" fill="currentColor" stroke="none" />
-              </svg>
-            </button>
-          )}
+          {canSwitchPanelMode &&
+            (panelMode === 'popover' ? (
+              <button
+                type="button"
+                className="btn-icon"
+                aria-label="Dock as side panel"
+                title="Dock as side panel"
+                onClick={() => onSwitchPanelMode('side-panel')}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M15 4v16" />
+                </svg>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-icon"
+                aria-label="Switch to anchored popover"
+                title="Switch to anchored popover"
+                onClick={() => onSwitchPanelMode('popover')}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden="true">
+                  <rect x="3" y="3" width="14" height="11" rx="2" />
+                  <circle cx="18.5" cy="18.5" r="2.2" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
+            ))}
 
           {collapsible && onToggleCollapse && (
             <button

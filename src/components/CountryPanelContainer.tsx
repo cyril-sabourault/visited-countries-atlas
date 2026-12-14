@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { useAtlas } from '../state/AtlasContext';
 import { computePopoverPosition, type PopoverCoordinates } from '../utils/popoverPosition';
+import { useIsSmallViewport } from '../utils/viewport';
 import { CountryPanelContent, type PanelDragHandlers } from './CountryPanelContent';
 
 function clampToViewport(
@@ -35,10 +36,12 @@ export function CountryPanelContainer() {
     anchorBounds,
     panelDirty,
     popoverDismissRequest,
+    setMobilePanelHeight,
     setPanelDirty,
     setPanelMode,
     closeCountryPanel,
   } = useAtlas();
+  const isSmallViewport = useIsSmallViewport();
   const headingId = useId();
   const containerRef = useRef<HTMLElement | null>(null);
 
@@ -60,7 +63,9 @@ export function CountryPanelContainer() {
   const announcementTimerRef = useRef<number | null>(null);
 
   const isVisible = panelOpen && selectedCountries.length > 0;
-  const isPopover = preferences.panelMode === 'popover';
+  const effectivePanelMode = isSmallViewport ? 'side-panel' : preferences.panelMode;
+  const isPopover = effectivePanelMode === 'popover';
+  const isCollapsible = isPopover || isSmallViewport;
   const selectionKey = selectedCountries.map((c) => c.code).join(',');
 
   // Reset manual drag position & collapsed state when switching country, closing, or switching mode
@@ -69,7 +74,40 @@ export function CountryPanelContainer() {
     setIsDragging(false);
     setIsCollapsed(false);
     dragSessionRef.current = null;
-  }, [isVisible, preferences.panelMode, selectionKey]);
+  }, [isVisible, effectivePanelMode, isSmallViewport, selectionKey]);
+
+  // Measure live mobile bottom-sheet height so the 2D map & 3D globe glide dynamically above it
+  useLayoutEffect(() => {
+    if (!isVisible || !isSmallViewport) {
+      setMobilePanelHeight(0);
+      return;
+    }
+
+    const el = containerRef.current;
+    const reportHeight = () => {
+      const measured = el ? el.getBoundingClientRect().height : 0;
+      if (measured > 0) {
+        setMobilePanelHeight(Math.round(measured + 12));
+      } else {
+        // Fallback for non-layout test environments (jsdom)
+        setMobilePanelHeight(isCollapsed ? 76 : Math.round((window.innerHeight || 800) * 0.46));
+      }
+    };
+
+    reportHeight();
+
+    let observer: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(reportHeight);
+      observer.observe(el);
+    }
+    window.addEventListener('resize', reportHeight);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', reportHeight);
+    };
+  }, [isCollapsed, isSmallViewport, isVisible, selectionKey, setMobilePanelHeight]);
 
   useEffect(() => {
     return () => {
@@ -334,21 +372,22 @@ export function CountryPanelContainer() {
         role="dialog"
         aria-labelledby={headingId}
         data-placement={isPopover ? popoverCoords?.placement ?? 'right' : undefined}
-        data-collapsed={isPopover ? (isCollapsed ? 'true' : 'false') : undefined}
+        data-collapsed={isCollapsible ? (isCollapsed ? 'true' : 'false') : undefined}
         className={`panel-shell ${isPopover ? 'panel-popover' : 'panel-side'} ${
           isDragging ? 'is-dragging' : ''
-        } ${dragPosition ? 'is-dragged' : ''} ${isPopover && isCollapsed ? 'is-collapsed' : ''}`}
-        style={style}
+        } ${dragPosition ? 'is-dragged' : ''} ${isCollapsible && isCollapsed ? 'is-collapsed' : ''}`}
+        style={isSmallViewport ? undefined : style}
       >
         <CountryPanelContent
           countries={selectedCountries}
           headingId={headingId}
           headingLevel={2}
-          panelMode={preferences.panelMode}
+          panelMode={effectivePanelMode}
+          canSwitchPanelMode={!isSmallViewport}
           onSwitchPanelMode={setPanelMode}
-          dragHandlers={dragHandlers}
-          collapsible={isPopover}
-          isCollapsed={isPopover && isCollapsed}
+          dragHandlers={isSmallViewport ? undefined : dragHandlers}
+          collapsible={isCollapsible}
+          isCollapsed={isCollapsible && isCollapsed}
           onToggleCollapse={() => setIsCollapsed((c) => !c)}
           dirtyPromptVisible={dirtyPromptVisible}
           onDirtyChange={setPanelDirty}

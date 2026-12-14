@@ -208,12 +208,20 @@ describe('cameraFraming helpers', () => {
     expect(Math.abs(bothOpen.x)).toBeLessThan(20);
     expect(bothOpen.y).toBe(0);
 
-    // Narrow mobile screen with Side Panel open -> shifts upward
-    const mobileShift = computeGlobePanelOffset(MAP_W, MAP_H, { width: 390, height: 844 }, {
+    // Narrow mobile screen with Side Panel open -> shifts dynamically above expanded vs collapsed height
+    const mobileExpanded = computeGlobePanelOffset(MAP_W, MAP_H, { width: 390, height: 844 }, {
       sidePanelVisible: true,
       allTripsOpen: false,
+      mobileBottomOccupied: 420,
     });
-    expect(mobileShift.x).toBe(0);
-    expect(mobileShift.y).toBeLessThan(-100);
+    const mobileCollapsed = computeGlobePanelOffset(MAP_W, MAP_H, { width: 390, height: 844 }, {
+      sidePanelVisible: true,
+      allTripsOpen: false,
+      mobileBottomOccupied: 76,
+    });
+    expect(mobileExpanded.x).toBe(0);
+    expect(mobileExpanded.y).toBeLessThan(-200);
+    expect(mobileCollapsed.x).toBe(0);
+    expect(mobileCollapsed.y).toBeGreaterThan(mobileExpanded.y + 150);
   });
 });

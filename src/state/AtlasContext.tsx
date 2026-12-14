@@ -73,6 +73,7 @@ interface AtlasContextValue {
   multiSelectActive: boolean;
   panelDirty: boolean;
   anchorBounds: AnchorBounds | null;
+  mobilePanelHeight: number;
   allTripsOpen: boolean;
   settingsOpen: boolean;
   storageWarning: string | null;
@@ -102,6 +103,7 @@ interface AtlasContextValue {
   openPanelForSelection: () => void;
   clearMultiSelect: () => void;
   updateAnchorBounds: (anchor: AnchorBounds | null) => void;
+  setMobilePanelHeight: (height: number) => void;
   setPanelDirty: (dirty: boolean) => void;
   setMapPickMode: (mode: MapPickMode | null) => void;
   setDraftRoutePreview: (draft: DraftRoutePreview | null) => void;
@@ -176,6 +178,7 @@ export function AtlasProvider({
   const [multiSelectActive, setMultiSelectActive] = useState(false);
   const [panelDirty, setPanelDirty] = useState(false);
   const [anchorBounds, setAnchorBounds] = useState<AnchorBounds | null>(null);
+  const [mobilePanelHeight, setMobilePanelHeight] = useState(0);
   const [allTripsOpen, setAllTripsOpenState] = useState(false);
   const [settingsOpen, setSettingsOpenState] = useState(false);
   const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null);
@@ -967,6 +970,7 @@ export function AtlasProvider({
       multiSelectActive,
       panelDirty,
       anchorBounds,
+      mobilePanelHeight,
       allTripsOpen,
       settingsOpen,
       storageWarning,
@@ -994,6 +998,7 @@ export function AtlasProvider({
       openPanelForSelection,
       clearMultiSelect,
       updateAnchorBounds,
+      setMobilePanelHeight,
       setPanelDirty,
       setMapPickMode,
       setDraftRoutePreview,
@@ -1024,6 +1029,7 @@ export function AtlasProvider({
       multiSelectActive,
       panelDirty,
       anchorBounds,
+      mobilePanelHeight,
       allTripsOpen,
       settingsOpen,
       storageWarning,

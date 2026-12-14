@@ -741,6 +741,7 @@ describe('World Atlas Phase 1 E2E flows', () => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
       fireEvent(window, new Event('resize'));
+      await new Promise((r) => setTimeout(r, 760));
 
       const mobileAttr = group.getAttribute('transform');
       const [mtx, mty] = parseTranslate(mobileAttr);
@@ -749,6 +750,90 @@ describe('World Atlas Phase 1 E2E flows', () => {
       const mobileOffsetY = mty - (map.height / 2) * (1 - mk);
       expect(Math.abs(mobileOffsetX)).toBeLessThan(1);
       expect(mobileOffsetY).toBeLessThan(-100);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  });
+
+  it('enforces collapsible Side Panel on small widths (disabling Anchored Popover) and glides the map dynamically on collapse/expand', async () => {
+    const user = userEvent.setup();
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+
+    const parseTranslateY = (attr: string | null): number => {
+      const m = attr?.match(/translate\([^,]+,\s*([^)]+)\)/);
+      return m ? Number(m[1]) : 0;
+    };
+
+    try {
+      // Desktop: Side Panel does NOT show a Collapse chevron
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+      const desktopRepo = createLocalStorageRepository(createMemoryStorage());
+      desktopRepo.save({
+        schemaVersion: 1,
+        trips: [],
+        preferences: { panelMode: 'side-panel', showAntarctica: false, mapProjection: 'flat' },
+      });
+      const { container: desktopContainer, unmount: unmountDesktop } = render(
+        <App repository={desktopRepo} />,
+      );
+      await user.click(desktopContainer.querySelector('path[data-country-code="FRA"]')!);
+      const desktopPanel = screen.getByRole('dialog', { name: 'France' });
+      expect(
+        within(desktopPanel).queryByRole('button', { name: 'Collapse France panel' }),
+      ).not.toBeInTheDocument();
+      unmountDesktop();
+
+      // Mobile (< 640px): even with saved preference 'popover', renders Side Panel with Collapse icon
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+      const mobileRepo = createLocalStorageRepository(createMemoryStorage());
+      mobileRepo.save({
+        schemaVersion: 1,
+        trips: [],
+        preferences: { panelMode: 'popover', showAntarctica: false, mapProjection: 'flat' },
+      });
+      const { container: mobileContainer } = render(<App repository={mobileRepo} />);
+
+      // Settings hides Anchored Popover radio on small width
+      await user.click(screen.getByRole('button', { name: 'Settings' }));
+      const settings = screen.getByRole('dialog', { name: 'Settings' });
+      expect(within(settings).queryByLabelText(/Anchored Popover/i)).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Close Settings' }));
+
+      // Click France -> opens as .panel-side (not .panel-popover), no mode-switch icon, HAS Collapse chevron
+      await user.click(mobileContainer.querySelector('path[data-country-code="FRA"]')!);
+      await new Promise((r) => setTimeout(r, 980));
+
+      expect(mobileContainer.querySelector('.panel-side')).not.toBeNull();
+      expect(mobileContainer.querySelector('.panel-popover')).toBeNull();
+
+      const mobilePanel = screen.getByRole('dialog', { name: 'France' });
+      expect(
+        within(mobilePanel).queryByRole('button', { name: /Switch to anchored popover/i }),
+      ).not.toBeInTheDocument();
+
+      // Type a note, measure expanded Y, collapse panel -> header remains & 2D map glides down into freed space
+      await user.type(within(mobilePanel).getByLabelText(/Memories, notes/i), 'Nice coast');
+      const group = mobileContainer.querySelector('svg.map-svg > g')!;
+      const expandedTy = parseTranslateY(group.getAttribute('transform'));
+
+      await user.click(within(mobilePanel).getByRole('button', { name: 'Collapse France panel' }));
+      expect(mobilePanel.getAttribute('data-collapsed')).toBe('true');
+      expect(within(mobilePanel).getByLabelText(/Memories, notes/i)).not.toBeVisible();
+
+      await new Promise((r) => setTimeout(r, 760));
+      const collapsedTy = parseTranslateY(group.getAttribute('transform'));
+      expect(collapsedTy).toBeGreaterThan(expandedTy + 100);
+
+      // Expand again -> form state preserved & map glides back up above the expanded panel
+      await user.click(within(mobilePanel).getByRole('button', { name: 'Expand France panel' }));
+      expect(within(mobilePanel).getByLabelText(/Memories, notes/i)).toHaveValue('Nice coast');
+      await new Promise((r) => setTimeout(r, 760));
+      const reExpandedTy = parseTranslateY(group.getAttribute('transform'));
+      expect(reExpandedTy).toBeLessThan(collapsedTy - 100);
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
