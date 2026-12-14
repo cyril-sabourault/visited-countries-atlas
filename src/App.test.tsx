@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import App from './App';
+import { getProjectedWorldMap } from './map/worldData';
 import { createLocalStorageRepository } from './storage/atlasStorage';
 
 function createMemoryStorage() {
@@ -584,7 +585,7 @@ describe('World Atlas Phase 1 E2E flows', () => {
     expect(unvisitedScale).toBeGreaterThan(2.5);
     u1();
 
-    // 2. Unvisited France in Side Panel mode -> centers further left in available horizontal view
+    // 2. Unvisited France in Side Panel mode -> actual rendered center X shifts left into available view
     const repoSide = createLocalStorageRepository(createMemoryStorage());
     repoSide.save({
       schemaVersion: 1,
@@ -595,21 +596,56 @@ describe('World Atlas Phase 1 E2E flows', () => {
     await user.click(c2.querySelector('path[data-country-code="FRA"]')!);
     await new Promise((r) => setTimeout(r, 980));
     const sideTransform = c2.querySelector('svg.map-svg > g')!.getAttribute('transform');
-    expect(parseTranslateX(sideTransform)).toBeLessThan(popoverTx);
+    const sideScale = parseScale(sideTransform);
+    const sideTx = parseTranslateX(sideTransform);
+    const fra = getProjectedWorldMap(false).byCode.get('FRA')!;
+    const fraCenterX = (fra.bounds[0][0] + fra.bounds[1][0]) / 2;
+    const renderedCenterPopover = fraCenterX * unvisitedScale + popoverTx;
+    const renderedCenterSide = fraCenterX * sideScale + sideTx;
+    expect(renderedCenterSide).toBeLessThan(renderedCenterPopover - 100);
     u2();
 
-    // 3. Visited France with cross-country stopovers (Paris -> Tokyo) -> zooms out to fit full itinerary
+    // 3. Visited France with same-country stopovers only (Paris -> Lyon) -> frames whole France, not just the two cities
+    const repoDomestic = createLocalStorageRepository(createMemoryStorage());
+    repoDomestic.save({
+      schemaVersion: 1,
+      trips: [
+        {
+          id: 'france-domestic',
+          countryCodes: ['FRA'],
+          notes: 'Paris to Lyon',
+          stopovers: [
+            { id: 'd1', name: 'Paris', countryCode: 'FRA', lon: 2.3522, lat: 48.8566 },
+            { id: 'd2', name: 'Lyon', countryCode: 'FRA', lon: 4.8357, lat: 45.764 },
+          ],
+          createdAt: '2025-01-01T00:00:00Z',
+          updatedAt: '2025-01-01T00:00:00Z',
+        },
+      ],
+      preferences: { panelMode: 'popover', showAntarctica: false, mapProjection: 'flat' },
+    });
+    const { container: cDomestic, unmount: uDomestic } = render(<App repository={repoDomestic} />);
+    await user.click(cDomestic.querySelector('path[data-country-code="FRA"]')!);
+    await new Promise((r) => setTimeout(r, 980));
+    const domesticScale = parseScale(
+      cDomestic.querySelector('svg.map-svg > g')!.getAttribute('transform'),
+    );
+    expect(domesticScale).toBeCloseTo(unvisitedScale, 1);
+    uDomestic();
+
+    // 4. Visited France with cross-country border stopovers (Strasbourg FRA -> Stuttgart DEU)
+    // frames all of France + Germany (not just the tight 120km hop between the two cities)
     const repoItinerary = createLocalStorageRepository(createMemoryStorage());
     repoItinerary.save({
       schemaVersion: 1,
       trips: [
         {
-          id: 'eurasia-trip',
-          countryCodes: ['FRA', 'JPN'],
-          notes: 'Paris to Tokyo',
+          id: 'fra-deu-trip',
+          countryCodes: ['FRA', 'DEU'],
+          notes: 'Rhine border hop',
           stopovers: [
-            { id: 's1', name: 'Paris', countryCode: 'FRA', lon: 2.3522, lat: 48.8566 },
-            { id: 's2', name: 'Tokyo', countryCode: 'JPN', lon: 139.6917, lat: 35.6895 },
+            { id: 's1', name: 'Strasbourg', countryCode: 'FRA', lon: 7.7521, lat: 48.5734 },
+            { id: 's2', name: 'Stuttgart', countryCode: 'DEU', lon: 9.1829, lat: 48.7758 },
           ],
           createdAt: '2025-01-01T00:00:00Z',
           updatedAt: '2025-01-01T00:00:00Z',
@@ -621,6 +657,7 @@ describe('World Atlas Phase 1 E2E flows', () => {
     await user.click(c3.querySelector('path[data-country-code="FRA"]')!);
     await new Promise((r) => setTimeout(r, 980));
     const itineraryScale = parseScale(c3.querySelector('svg.map-svg > g')!.getAttribute('transform'));
+    // Because both full countries (FRA + DEU) are framed, scale is wider (smaller) than France alone
     expect(itineraryScale).toBeLessThan(unvisitedScale);
   });
 });

@@ -40,10 +40,12 @@ interface HoverPillState {
 const LONG_PRESS_MS = 450;
 const FOCUS_ANIMATION_MS = 900;
 const RESET_ANIMATION_MS = 850;
+const MAX_FLAT_ZOOM = 40;
+const MAX_FLAT_FOCUS_ZOOM = 18;
 const DEFAULT_TRANSFORM = zoomIdentity.translate(-238, -76).scale(1.3);
 const DEFAULT_GLOBE_ROTATION: [number, number] = [-12, -24];
 const MIN_GLOBE_SCALE = 220;
-const MAX_GLOBE_SCALE = 2100;
+const MAX_GLOBE_SCALE = 5600;
 
 function clampLatitude(lat: number): number {
   return Math.max(-75, Math.min(75, lat));
@@ -344,7 +346,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     if (!svgEl || isGlobe) return;
 
     const behavior = zoom<SVGSVGElement, unknown>()
-      .scaleExtent([1, 14])
+      .scaleExtent([1, MAX_FLAT_ZOOM])
       .filter((event: Event & { button?: number; ctrlKey?: boolean; metaKey?: boolean; view?: Window | null }) => {
         if (event.type === 'wheel') return true;
         if (!event.view) return false;
@@ -590,7 +592,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           return;
         }
         const t = transformRef.current;
-        const nextK = Math.min(14, t.k * 1.55);
+        const nextK = Math.min(MAX_FLAT_ZOOM, t.k * 1.55);
         const cx = worldMap.width / 2;
         const cy = worldMap.height / 2;
         const next = zoomIdentity
@@ -628,18 +630,15 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     [animateGlobeTo, applyTransform, isGlobe, worldMap.height, worldMap.width],
   );
 
-  // Smoothly center & zoom on selected country(ies), expanding to fit the full stopover
-  // itinerary (even across other countries) when registered trips include stopovers, and
+  // Smoothly center & zoom on selected country(ies). When registered trips include stopovers,
+  // frames all countries spanned by those stopovers (or the whole clicked country if domestic),
   // centering horizontally inside the available view when the Side Panel is active.
   const focusSelection = useCallback(
     (countryCodes: string[], duration = FOCUS_ANIMATION_MS): ZoomTransform | null => {
-      const items = countryCodes
-        .map((code) => worldMap.byCode.get(code))
-        .filter((c): c is ProjectedCountry => Boolean(c));
-      if (items.length === 0) return null;
-
       const codeSet = new Set(countryCodes);
+      const frameCountryCodes = new Set<string>(countryCodes);
       const matchingStopovers: TripStopover[] = [];
+
       for (const trip of trips) {
         const stops = trip.stopovers;
         if (!stops || stops.length === 0) continue;
@@ -647,16 +646,47 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           trip.countryCodes.some((c) => codeSet.has(c)) ||
           stops.some((s) => codeSet.has(s.countryCode));
         if (touches) {
-          matchingStopovers.push(...stops);
+          for (const stop of stops) {
+            matchingStopovers.push(stop);
+            frameCountryCodes.add(stop.countryCode);
+          }
+          for (const c of trip.countryCodes) {
+            frameCountryCodes.add(c);
+          }
         }
       }
 
+      const frameItems = Array.from(frameCountryCodes)
+        .map((code) => worldMap.byCode.get(code))
+        .filter((c): c is ProjectedCountry => Boolean(c));
+      if (frameItems.length === 0) return null;
+
       if (isGlobe) {
-        const points: Array<[number, number]> =
-          matchingStopovers.length >= 2
-            ? matchingStopovers.map((s) => [s.lon, s.lat])
-            : items.map((c) => c.geoCentroid);
-        const fallbackArea = items.length === 1 ? items[0].area : 2500;
+        const points: Array<[number, number]> = [];
+        if (frameItems.length === 1) {
+          points.push(frameItems[0].geoCentroid);
+        } else {
+          for (const item of frameItems) {
+            points.push(item.geoCentroid);
+            const [[x0, y0], [x1, y1]] =
+              item.bounds[1][0] - item.bounds[0][0] > worldMap.width * 0.65
+                ? item.primaryBounds
+                : item.bounds;
+            for (const [bx, by] of [
+              [x0, y0],
+              [x1, y0],
+              [x0, y1],
+              [x1, y1],
+            ]) {
+              const lonLat = worldMap.invertPoint(bx, by);
+              if (lonLat) points.push(lonLat);
+            }
+          }
+          for (const stop of matchingStopovers) {
+            points.push([stop.lon, stop.lat]);
+          }
+        }
+        const fallbackArea = frameItems.length === 1 ? frameItems[0].area : 2500;
         const target = computeGlobeFocusForPoints(
           points,
           BASE_GLOBE_SCALE,
@@ -673,7 +703,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       let maxX = -Infinity;
       let maxY = -Infinity;
 
-      for (const item of items) {
+      for (const item of frameItems) {
         const [[x0, y0], [x1, y1]] =
           item.bounds[1][0] - item.bounds[0][0] > worldMap.width * 0.65
             ? item.primaryBounds
@@ -684,46 +714,18 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         if (y1 > maxY) maxY = y1;
       }
 
-      const countryBox: MapBox = { minX, minY, maxX, maxY };
-      let targetBox: MapBox = countryBox;
-      let fillRatio = 0.64;
-
-      if (matchingStopovers.length >= 2) {
-        let sMinX = Infinity;
-        let sMinY = Infinity;
-        let sMaxX = -Infinity;
-        let sMaxY = -Infinity;
-        for (const stop of matchingStopovers) {
-          const pt = worldMap.projectPoint(stop.lon, stop.lat);
-          if (!pt) continue;
-          if (pt[0] < sMinX) sMinX = pt[0];
-          if (pt[1] < sMinY) sMinY = pt[1];
-          if (pt[0] > sMaxX) sMaxX = pt[0];
-          if (pt[1] > sMaxY) sMaxY = pt[1];
-        }
-        if (Number.isFinite(sMinX)) {
-          // Small padding around stopover dots so city labels sit comfortably inside view
-          const pad = 8;
-          targetBox = {
-            minX: sMinX - pad,
-            minY: sMinY - pad,
-            maxX: sMaxX + pad,
-            maxY: sMaxY + pad,
-          };
-          fillRatio = 0.62;
-        }
-      } else if (matchingStopovers.length === 1) {
-        const pt = worldMap.projectPoint(matchingStopovers[0].lon, matchingStopovers[0].lat);
-        if (pt) {
-          targetBox = {
-            minX: Math.min(countryBox.minX, pt[0] - 8),
-            minY: Math.min(countryBox.minY, pt[1] - 8),
-            maxX: Math.max(countryBox.maxX, pt[0] + 8),
-            maxY: Math.max(countryBox.maxY, pt[1] + 8),
-          };
-          fillRatio = 0.62;
-        }
+      // Ensure any stopover point sitting just outside primaryBounds is also included
+      for (const stop of matchingStopovers) {
+        const pt = worldMap.projectPoint(stop.lon, stop.lat);
+        if (!pt) continue;
+        if (pt[0] < minX) minX = pt[0];
+        if (pt[1] < minY) minY = pt[1];
+        if (pt[0] > maxX) maxX = pt[0];
+        if (pt[1] > maxY) maxY = pt[1];
       }
+
+      const targetBox: MapBox = { minX, minY, maxX, maxY };
+      const fillRatio = frameItems.length > 1 ? 0.66 : 0.64;
 
       const rect = svgRef.current?.getBoundingClientRect();
       const viewport = {
@@ -740,7 +742,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         targetBox,
         fillRatio,
         minScale: 1,
-        maxScale: 9,
+        maxScale: MAX_FLAT_FOCUS_ZOOM,
       });
 
       applyTransform(next, true, duration);
@@ -901,7 +903,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
 
     // Keep current zoom if already zoomed in; otherwise zoom gently to at least 2.0x so
     // even edge countries (e.g., Japan, New Zealand, Chile) can center cleanly inside bounds.
-    const nextK = Math.min(14, Math.max(transformRef.current.k, 2.0));
+    const nextK = Math.min(MAX_FLAT_ZOOM, Math.max(transformRef.current.k, 2.0));
     const next = zoomIdentity
       .translate(worldMap.width / 2 - centerX * nextK, worldMap.height / 2 - centerY * nextK)
       .scale(nextK);
@@ -968,11 +970,14 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   }, [activeMap, activeRoutes]);
 
   const invK = 1 / effectiveZoomK;
-  const dotRadius = 4.2 * invK;
-  const dotStroke = 1.6 * invK;
-  const labelFontSize = 10.5 * invK;
-  const labelOffsetX = 7 * invK;
-  const labelOffsetY = 3.5 * invK;
+  const zoomSteps = Math.log2(Math.max(1, effectiveZoomK));
+  const screenDotRadius = Math.min(6.4, 4.2 + 0.5 * zoomSteps);
+  const screenLabelSize = Math.min(22, 11 + 2.4 * zoomSteps);
+  const dotRadius = screenDotRadius * invK;
+  const dotStroke = screenDotRadius * 0.36 * invK;
+  const labelFontSize = screenLabelSize * invK;
+  const labelOffsetX = (screenDotRadius + 3.8) * invK;
+  const labelOffsetY = screenLabelSize * 0.34 * invK;
 
   const isInteracting = isPanning || isSpinning;
 

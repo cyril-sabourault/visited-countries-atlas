@@ -40,7 +40,7 @@
   font-weight: 600;
   fill: var(--color-ink);
   stroke: var(--color-route-casing);
-  stroke-width: 3px;
+  stroke-width: 3.5px;
   stroke-linejoin: round;
   paint-order: stroke fill;
   vector-effect: non-scaling-stroke;
