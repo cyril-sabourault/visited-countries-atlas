@@ -1366,4 +1366,107 @@ describe('World Atlas Phase 1 E2E flows', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
     }
   });
+
+  it('positions the Anchored Popover outside all countries of related multi-country trips (in both 2D and 3D Globe)', async () => {
+    const user = userEvent.setup();
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+
+    const parseTransform = (attr: string | null) => {
+      const tm = attr?.match(/translate\(([^,]+),\s*([^)]+)\)/);
+      const sm = attr?.match(/scale\(([^)]+)\)/);
+      return {
+        tx: tm ? Number(tm[1]) : 0,
+        ty: tm ? Number(tm[2]) : 0,
+        k: sm ? Number(sm[1]) : 1,
+      };
+    };
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+
+      // Two separate trips touching Italy: Trip 1 (ITA + CHE) and Trip 2 (ITA + AUT).
+      // Clicking Italy must avoid covering companion countries from ALL related trips (CHE & AUT too)!
+      const sharedTrips = [
+        {
+          id: 'alps-west',
+          countryCodes: ['ITA', 'CHE'],
+          notes: 'Swiss Alps rail trip',
+          createdAt: '2025-05-01T00:00:00Z',
+          updatedAt: '2025-05-01T00:00:00Z',
+        },
+        {
+          id: 'alps-east',
+          countryCodes: ['ITA', 'AUT'],
+          notes: 'Dolomites to Tyrol',
+          createdAt: '2024-06-01T00:00:00Z',
+          updatedAt: '2024-06-01T00:00:00Z',
+        },
+      ];
+
+      // 1. Flat 2D mode
+      const repo2d = createLocalStorageRepository(createMemoryStorage());
+      repo2d.save({
+        schemaVersion: 1,
+        trips: sharedTrips,
+        preferences: { panelMode: 'popover', showAntarctica: false, mapProjection: 'flat' },
+      });
+      const { container: c2d, unmount: u2d } = render(<App repository={repo2d} />);
+      await user.click(c2d.querySelector('path[data-country-code="ITA"]')!);
+      await new Promise((r) => setTimeout(r, 980));
+
+      const pop2d = c2d.querySelector('.panel-popover') as HTMLElement;
+      expect(pop2d).not.toBeNull();
+      const pop2dLeft = parseInt(pop2d.style.left, 10);
+      const pop2dRight = pop2dLeft + 390;
+      const pop2dTop = parseInt(pop2d.style.top, 10);
+      const pop2dBottom = pop2dTop + 480;
+
+      // Compute screen bounds of all 3 related countries (ITA, CHE, AUT) under the settled 2D transform
+      const map = getProjectedWorldMap(false);
+      const t = parseTransform(c2d.querySelector('svg.map-svg > g')!.getAttribute('transform'));
+      const fitScale = Math.min(1440 / map.width, 900 / map.height);
+      const offsetX = (1440 - map.width * fitScale) / 2;
+      const offsetY = (900 - map.height * fitScale) / 2;
+
+      for (const code of ['ITA', 'CHE', 'AUT']) {
+        const [[x0, y0], [x1, y1]] = map.byCode.get(code)!.bounds;
+        const left = offsetX + (x0 * t.k + t.tx) * fitScale;
+        const right = offsetX + (x1 * t.k + t.tx) * fitScale;
+        const top = offsetY + (y0 * t.k + t.ty) * fitScale;
+        const bottom = offsetY + (y1 * t.k + t.ty) * fitScale;
+
+        const overlapW = Math.min(pop2dRight, right) - Math.max(pop2dLeft, left);
+        const overlapH = Math.min(pop2dBottom, bottom) - Math.max(pop2dTop, top);
+        expect(
+          overlapW > 0 && overlapH > 0,
+          `Popover overlapped related trip country ${code} in 2D`,
+        ).toBe(false);
+      }
+      u2d();
+
+      // 2. 3D Globe mode: anticipated popover placement stays stable and avoids companion countries
+      const repo3d = createLocalStorageRepository(createMemoryStorage());
+      repo3d.save({
+        schemaVersion: 1,
+        trips: sharedTrips,
+        preferences: { panelMode: 'popover', showAntarctica: false, mapProjection: 'globe' },
+      });
+      const { container: c3d } = render(<App repository={repo3d} />);
+      await user.click(c3d.querySelector('path[data-country-code="ITA"]')!);
+      const pop3d = c3d.querySelector('.panel-popover') as HTMLElement;
+      expect(pop3d).not.toBeNull();
+      const initialLeft3d = pop3d.style.left;
+      const initialTop3d = pop3d.style.top;
+
+      await new Promise((r) => setTimeout(r, 980));
+      // Anticipated multi-country bounds match settled bounds cleanly (no jump!)
+      expect(pop3d.style.left).toBe(initialLeft3d);
+      expect(pop3d.style.top).toBe(initialTop3d);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  }, 15000);
 });

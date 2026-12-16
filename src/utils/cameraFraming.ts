@@ -1,4 +1,5 @@
 import { zoomIdentity, type ZoomTransform } from 'd3-zoom';
+import type { TripRecord, TripStopover } from '../domain/types';
 import type { ViewableMapRect } from './viewableMap';
 
 export interface ViewportRect {
@@ -810,4 +811,42 @@ export function computeGlobeZoomToCursorRotation({
     return currentRotation;
   }
   return [normRLon, clampedRLat];
+}
+
+/**
+ * Collects all country codes and stopovers belonging to any trip related to `seedCountryCodes`
+ * (either via `trip.countryCodes` or `trip.stopovers[].countryCode`). Used consistently for
+ * both camera framing and Anchored Popover avoidance bounds.
+ */
+export function collectRelatedTripCountries(
+  seedCountryCodes: readonly string[],
+  trips: readonly TripRecord[],
+): {
+  countryCodes: string[];
+  stopovers: TripStopover[];
+} {
+  const seedSet = new Set(seedCountryCodes);
+  const relatedCodes = new Set<string>(seedCountryCodes);
+  const stopovers: TripStopover[] = [];
+
+  for (const trip of trips) {
+    const stops = trip.stopovers ?? [];
+    const touches =
+      trip.countryCodes.some((c) => seedSet.has(c)) ||
+      stops.some((s) => seedSet.has(s.countryCode));
+    if (!touches) continue;
+
+    for (const c of trip.countryCodes) {
+      relatedCodes.add(c);
+    }
+    for (const stop of stops) {
+      stopovers.push(stop);
+      relatedCodes.add(stop.countryCode);
+    }
+  }
+
+  return {
+    countryCodes: Array.from(relatedCodes),
+    stopovers,
+  };
 }

@@ -755,8 +755,9 @@ export function computeGlobeCountriesProjectedBounds(
   countryCodes: string[],
   rotation: [number, number],
   scale = BASE_GLOBE_SCALE,
+  extraPoints?: ReadonlyArray<[number, number]>,
 ): [[number, number], [number, number]] | null {
-  if (countryCodes.length === 0) return null;
+  if (countryCodes.length === 0 && (!extraPoints || extraPoints.length === 0)) return null;
 
   const allNormalized = getNormalizedCountries();
   const byCode = new Map<string, NormalizedCountryFeature>();
@@ -771,6 +772,7 @@ export function computeGlobeCountriesProjectedBounds(
     .clipAngle(90)
     .precision(0.45);
   const pathGen = geoPath(projection);
+  const viewCenter: [number, number] = [-rotation[0], -rotation[1]];
 
   let minX = Infinity;
   let minY = Infinity;
@@ -795,6 +797,18 @@ export function computeGlobeCountriesProjectedBounds(
       if (y0 < minY) minY = y0;
       if (x1 > maxX) maxX = x1;
       if (y1 > maxY) maxY = y1;
+    }
+  }
+
+  if (extraPoints) {
+    for (const [lon, lat] of extraPoints) {
+      if (geoDistance(viewCenter, [lon, lat]) > Math.PI / 2 - 0.01) continue;
+      const pt = projection([lon, lat]);
+      if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+      if (pt[0] < minX) minX = pt[0];
+      if (pt[1] < minY) minY = pt[1];
+      if (pt[0] > maxX) maxX = pt[0];
+      if (pt[1] > maxY) maxY = pt[1];
     }
   }
 

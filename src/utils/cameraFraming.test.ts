@@ -1,6 +1,8 @@
 import { geoOrthographic } from 'd3-geo';
 import { describe, expect, it } from 'vitest';
+import type { TripRecord } from '../domain/types';
 import {
+  collectRelatedTripCountries,
   computeDefaultFlatTransform,
   computeDefaultGlobeScale,
   computeFlatCenterOnPoint,
@@ -549,5 +551,50 @@ describe('cameraFraming helpers', () => {
       cursorOffsetSvg: { dx: 350, dy: 0 },
     });
     expect(outsideRot).toEqual([-12, -24]);
+  });
+
+  it('collects all countries and stopovers from every trip related to the selected country', () => {
+    const trips: TripRecord[] = [
+      {
+        id: 't1',
+        countryCodes: ['FRA', 'ESP'],
+        notes: 'Pyrenees road trip (no stopovers)',
+        createdAt: '2024-01-01T00:00:00Z',
+        updatedAt: '2024-01-01T00:00:00Z',
+      },
+      {
+        id: 't2',
+        countryCodes: ['FRA', 'DEU'],
+        notes: 'Rhine hop',
+        stopovers: [
+          { id: 's1', name: 'Strasbourg', countryCode: 'FRA', lon: 7.75, lat: 48.57 },
+          { id: 's2', name: 'Munich', countryCode: 'DEU', lon: 11.58, lat: 48.13 },
+          { id: 's3', name: 'Salzburg', countryCode: 'AUT', lon: 13.05, lat: 47.8 },
+        ],
+        createdAt: '2025-01-01T00:00:00Z',
+        updatedAt: '2025-01-01T00:00:00Z',
+      },
+      {
+        id: 't3',
+        countryCodes: ['JPN'],
+        notes: 'Unrelated trip',
+        createdAt: '2023-01-01T00:00:00Z',
+        updatedAt: '2023-01-01T00:00:00Z',
+      },
+    ];
+
+    const fromFrance = collectRelatedTripCountries(['FRA'], trips);
+    expect(new Set(fromFrance.countryCodes)).toEqual(new Set(['FRA', 'ESP', 'DEU', 'AUT']));
+    expect(fromFrance.stopovers.map((s) => s.name)).toEqual(['Strasbourg', 'Munich', 'Salzburg']);
+
+    // Selecting a country only referenced via a stopover also pulls in its related trip
+    const fromAustria = collectRelatedTripCountries(['AUT'], trips);
+    expect(new Set(fromAustria.countryCodes)).toEqual(new Set(['AUT', 'FRA', 'DEU']));
+    expect(fromAustria.stopovers).toHaveLength(3);
+
+    // Selecting an unvisited country returns only itself
+    const fromBrazil = collectRelatedTripCountries(['BRA'], trips);
+    expect(fromBrazil.countryCodes).toEqual(['BRA']);
+    expect(fromBrazil.stopovers).toEqual([]);
   });
 });
