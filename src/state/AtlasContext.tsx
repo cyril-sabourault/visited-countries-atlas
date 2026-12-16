@@ -115,7 +115,6 @@ interface AtlasContextValue {
   deleteTrip: (tripId: string) => void;
   replaceAllTrips: (nextTrips: TripRecord[]) => void;
   setPanelMode: (mode: PanelMode) => void;
-  setPanelCollapsed: (collapsed: boolean) => void;
   setShowAntarctica: (show: boolean) => void;
   setMapProjection: (mode: MapProjectionMode) => void;
   setAllTripsOpen: (open: boolean) => void;
@@ -889,23 +888,6 @@ export function AtlasProvider({
     [persistLocal],
   );
 
-  const setPanelCollapsed = useCallback(
-    (collapsed: boolean) => {
-      if (Boolean(preferencesRef.current.panelCollapsed) === collapsed) return;
-      const nextPrefs: AtlasPreferences = {
-        ...preferencesRef.current,
-        panelCollapsed: collapsed,
-      };
-      preferencesRef.current = nextPrefs;
-      setPreferences(nextPrefs);
-
-      // Per-device preference: always stored locally; keep local trips empty when cloud-synced
-      const cloudUid = activeCloudUidRef.current;
-      persistLocal(cloudUid ? [] : tripsRef.current, nextPrefs);
-    },
-    [persistLocal],
-  );
-
   const setShowAntarctica = useCallback(
     (show: boolean) => {
       if (preferencesRef.current.showAntarctica === show) return;
@@ -1078,7 +1060,6 @@ export function AtlasProvider({
       deleteTrip,
       replaceAllTrips,
       setPanelMode,
-      setPanelCollapsed,
       setShowAntarctica,
       setMapProjection,
       setAllTripsOpen,
@@ -1134,7 +1115,6 @@ export function AtlasProvider({
       deleteTrip,
       replaceAllTrips,
       setPanelMode,
-      setPanelCollapsed,
       setShowAntarctica,
       setMapProjection,
       setAllTripsOpen,

@@ -425,11 +425,11 @@ describe('World Atlas Phase 1 E2E flows', () => {
     expect(within(drawer).getByRole('heading', { name: 'Date not set' })).toBeInTheDocument();
   });
 
-  it('collapses and expands the Anchored Popover via the header chevron while preserving form input and persisting collapsed state', async () => {
+  it('collapses and expands the Anchored Popover, preserves collapsed state while switching countries, and resets to expanded on close or mode switch', async () => {
     const user = userEvent.setup();
     const repo = createLocalStorageRepository(createMemoryStorage());
 
-    const { container, unmount } = render(<App repository={repo} />);
+    const { container } = render(<App repository={repo} />);
 
     await user.click(container.querySelector('path[data-country-code="FRA"]')!);
     const popover = container.querySelector('.panel-popover') as HTMLElement;
@@ -442,7 +442,6 @@ describe('World Atlas Phase 1 E2E flows', () => {
 
     expect(popover.getAttribute('data-collapsed')).toBe('true');
     expect(popover.querySelector('.trip-form-shell')).toHaveAttribute('hidden');
-    expect(repo.load().data.preferences.panelCollapsed).toBe(true);
 
     // Expanding France restores form state
     const expandBtn = within(popover).getByRole('button', { name: 'Expand France panel' });
@@ -451,25 +450,25 @@ describe('World Atlas Phase 1 E2E flows', () => {
 
     expect(popover.getAttribute('data-collapsed')).toBe('false');
     expect(within(popover).getByLabelText(/Memories, notes/i)).toHaveValue('Paris cafes');
-    expect(repo.load().data.preferences.panelCollapsed).toBe(false);
 
-    // Collapse again, close panel, switch to another country, and reload -> stays collapsed until user clicks chevron
+    // Collapse France, then switch directly to Italy while open -> Italy stays collapsed
     await user.click(within(popover).getByRole('button', { name: 'Collapse France panel' }));
-    await user.click(within(popover).getByRole('button', { name: /Close/i }));
-    await user.click(within(popover).getByRole('button', { name: 'Discard' }));
-
     await user.click(container.querySelector('path[data-country-code="ITA"]')!);
     const italyPopover = container.querySelector('.panel-popover') as HTMLElement;
     expect(italyPopover.getAttribute('data-collapsed')).toBe('true');
 
-    unmount();
-    const { container: reloadedContainer } = render(<App repository={repo} />);
-    await user.click(reloadedContainer.querySelector('path[data-country-code="ESP"]')!);
-    const spainPopover = reloadedContainer.querySelector('.panel-popover') as HTMLElement;
-    expect(spainPopover.getAttribute('data-collapsed')).toBe('true');
-    await user.click(within(spainPopover).getByRole('button', { name: 'Expand Spain panel' }));
-    expect(spainPopover.getAttribute('data-collapsed')).toBe('false');
-    expect(repo.load().data.preferences.panelCollapsed).toBe(false);
+    // Switching from collapsed Popover to Side Panel and back to Popover opens Popover expanded
+    await user.click(within(italyPopover).getByRole('button', { name: 'Dock as side panel' }));
+    expect(container.querySelector('.panel-side')).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Switch to anchored popover' }));
+    expect(container.querySelector('.panel-popover')?.getAttribute('data-collapsed')).toBe('false');
+
+    // Collapse Italy, deliberately close it, then open Spain -> Spain opens expanded
+    await user.click(screen.getByRole('button', { name: 'Collapse Italy panel' }));
+    expect(container.querySelector('.panel-popover')?.getAttribute('data-collapsed')).toBe('true');
+    await user.click(screen.getByRole('button', { name: 'Close Italy panel' }));
+    await user.click(container.querySelector('path[data-country-code="ESP"]')!);
+    expect(container.querySelector('.panel-popover')?.getAttribute('data-collapsed')).toBe('false');
   });
 
   it('closes Anchored Popover on single ocean click (guarding dirty edits), switches on another country click, and stays open on pan/zoom', async () => {
@@ -1111,21 +1110,29 @@ describe('World Atlas Phase 1 E2E flows', () => {
       expect(settingsDialog).toHaveClass('drawer-settings');
       await user.click(screen.getByRole('button', { name: 'Close Settings' }));
 
-      // Small-width exclusivity: only one of Country Panel or All Trips can be open at a time,
-      // while Settings can open on top of either and Escape closes Settings first
+      // Small-width exclusivity & collapse lifecycle:
+      // - Collapse France -> opening/closing Settings preserves collapsed state
+      // - Switching to Germany while France is collapsed keeps Germany collapsed
+      // - Opening All Trips closes Country Panel, so opening Italy afterwards starts expanded
       await user.click(container.querySelector('path[data-country-code="FRA"]')!);
-      expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+      const franceMobilePanel = screen.getByRole('dialog', { name: 'France' });
+      expect(franceMobilePanel.getAttribute('data-collapsed')).toBe('false');
+      await user.click(within(franceMobilePanel).getByRole('button', { name: 'Collapse France panel' }));
+      expect(franceMobilePanel.getAttribute('data-collapsed')).toBe('true');
 
       await user.click(screen.getByRole('button', { name: 'Settings' }));
       expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
       expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
       await user.keyboard('{Escape}');
       expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument();
-      expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'France' }).getAttribute('data-collapsed')).toBe('true');
+
+      await user.click(container.querySelector('path[data-country-code="DEU"]')!);
+      expect(screen.getByRole('dialog', { name: 'Germany' }).getAttribute('data-collapsed')).toBe('true');
 
       await user.click(screen.getByRole('button', { name: 'All Trips' }));
       expect(screen.getByRole('dialog', { name: 'All Trips' })).toBeInTheDocument();
-      expect(screen.queryByRole('dialog', { name: 'France' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'Germany' })).not.toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: 'Settings' }));
       expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
@@ -1135,9 +1142,10 @@ describe('World Atlas Phase 1 E2E flows', () => {
       expect(screen.getByRole('dialog', { name: 'All Trips' })).toBeInTheDocument();
 
       await user.click(container.querySelector('path[data-country-code="ITA"]')!);
-      expect(screen.getByRole('dialog', { name: 'Italy' })).toBeInTheDocument();
+      const italyMobilePanel = screen.getByRole('dialog', { name: 'Italy' });
+      expect(italyMobilePanel.getAttribute('data-collapsed')).toBe('false');
       expect(screen.queryByRole('dialog', { name: 'All Trips' })).not.toBeInTheDocument();
-      await user.click(within(screen.getByRole('dialog', { name: 'Italy' })).getByRole('button', { name: /Close/i }));
+      await user.click(within(italyMobilePanel).getByRole('button', { name: /Close/i }));
 
       // Multi-select bar on small screens relies on responsive CSS full-width-to-HUD rules (no inline left/maxWidth override)
       fireEvent.click(container.querySelector('path[data-country-code="ESP"]')!, { metaKey: true });

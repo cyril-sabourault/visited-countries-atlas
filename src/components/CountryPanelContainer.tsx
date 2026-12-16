@@ -69,7 +69,6 @@ export function CountryPanelContainer() {
     setMobilePanelHeight,
     setPanelDirty,
     setPanelMode,
-    setPanelCollapsed,
     closeCountryPanel,
   } = useAtlas();
   const isSmallViewport = useIsSmallViewport();
@@ -83,6 +82,7 @@ export function CountryPanelContainer() {
   const [popoverCoords, setPopoverCoords] = useState<PopoverCoordinates | null>(null);
   const [dragPosition, setDragPosition] = useState<{ left: number; top: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [isCollapsedState, setIsCollapsedState] = useState(false);
   const [dragAnnouncement, setDragAnnouncement] = useState('');
   const [closingSidePanel, setClosingSidePanel] = useState<ClosingSidePanelSnapshot | null>(null);
 
@@ -108,16 +108,23 @@ export function CountryPanelContainer() {
   const isPopover = effectivePanelMode === 'popover';
   const isDraggable = isPopover && !isSmallViewport;
   const isCollapsible = isPopover || isSmallViewport;
-  const isCollapsed = isCollapsible && Boolean(preferences.panelCollapsed);
+  const isCollapsed = isCollapsible && isCollapsedState;
   const selectionKey = selectedCountries.map((c) => c.code).join(',');
 
   // Reset manual drag position when switching country, closing, or switching mode
-  // (collapsed state is intentionally persisted until the user clicks the chevron)
   useEffect(() => {
     setDragPosition(null);
     setIsDragging(false);
     dragSessionRef.current = null;
   }, [isVisible, effectivePanelMode, isSmallViewport, selectionKey]);
+
+  // Preserve collapsed state while switching countries on an already-open collapsible panel,
+  // but reset to expanded whenever the panel is closed or switched to desktop Side Panel
+  useEffect(() => {
+    if (!isVisible || !isCollapsible) {
+      setIsCollapsedState(false);
+    }
+  }, [isCollapsible, isVisible]);
 
   // Measure live mobile bottom-sheet height so the 2D map & 3D globe glide dynamically above it
   useLayoutEffect(() => {
@@ -656,7 +663,7 @@ export function CountryPanelContainer() {
           collapsible={isCollapsible}
           isCollapsed={isCollapsed}
           animateCollapse={isSmallViewport}
-          onToggleCollapse={() => setPanelCollapsed(!isCollapsed)}
+          onToggleCollapse={() => setIsCollapsedState((c) => !c)}
           dirtyPromptVisible={dirtyPromptVisible}
           onDirtyChange={setPanelDirty}
           onDismissDirtyPrompt={() => setDirtyPromptVisible(false)}

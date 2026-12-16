@@ -264,9 +264,6 @@ export function createLocalStorageRepository(
           panelMode: isPanelMode(rawPrefs.panelMode)
             ? rawPrefs.panelMode
             : DEFAULT_PREFERENCES.panelMode,
-          ...(typeof rawPrefs.panelCollapsed === 'boolean'
-            ? { panelCollapsed: rawPrefs.panelCollapsed }
-            : {}),
           showAntarctica:
             typeof rawPrefs.showAntarctica === 'boolean'
               ? rawPrefs.showAntarctica
