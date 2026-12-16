@@ -1,6 +1,12 @@
 import { geoArea } from 'd3-geo';
 import { describe, expect, it } from 'vitest';
-import { getNormalizedCountries, getProjectedWorldMap } from './worldData';
+import {
+  BASE_GLOBE_SCALE,
+  computeGlobeCountriesProjectedBounds,
+  getNormalizedCountries,
+  getProjectedWorldMap,
+  projectGlobeWorldMap,
+} from './worldData';
 
 describe('map/worldData', () => {
   it('excludes Antarctica by default and includes it when showAntarctica is true', () => {
@@ -78,5 +84,19 @@ describe('map/worldData', () => {
       expect(russia!.centroid[0]).toBeGreaterThan(750);
       expect(russia!.centroid[0]).toBeLessThan(950);
     }
+  });
+
+  it('pre-computes orthographic globe country bounds matching full globe projection at the target rotation', () => {
+    const targetRotation: [number, number] = [-138, -36]; // Centered on Japan
+    const precomputed = computeGlobeCountriesProjectedBounds(['JPN'], targetRotation);
+    const fullGlobe = projectGlobeWorldMap(true, targetRotation, BASE_GLOBE_SCALE, false);
+    const fullMetrics = fullGlobe.getCountryMetrics('JPN');
+
+    expect(precomputed).not.toBeNull();
+    expect(fullMetrics).not.toBeNull();
+    expect(precomputed![0][0]).toBeCloseTo(fullMetrics!.bounds[0][0], 3);
+    expect(precomputed![0][1]).toBeCloseTo(fullMetrics!.bounds[0][1], 3);
+    expect(precomputed![1][0]).toBeCloseTo(fullMetrics!.bounds[1][0], 3);
+    expect(precomputed![1][1]).toBeCloseTo(fullMetrics!.bounds[1][1], 3);
   });
 });

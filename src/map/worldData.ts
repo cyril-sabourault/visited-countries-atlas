@@ -745,3 +745,62 @@ export function projectGlobeWorldMap(
     getCountryMetrics,
   };
 }
+
+/**
+ * Computes the projected orthographic SVG bounding box for one or more countries
+ * at a given destination globe rotation (at `BASE_GLOBE_SCALE`) without projecting
+ * the entire world. Used to anticipate where a country will land after globe framing.
+ */
+export function computeGlobeCountriesProjectedBounds(
+  countryCodes: string[],
+  rotation: [number, number],
+  scale = BASE_GLOBE_SCALE,
+): [[number, number], [number, number]] | null {
+  if (countryCodes.length === 0) return null;
+
+  const allNormalized = getNormalizedCountries();
+  const byCode = new Map<string, NormalizedCountryFeature>();
+  for (const item of allNormalized) {
+    byCode.set(item.code, item);
+  }
+
+  const projection = geoOrthographic()
+    .scale(scale)
+    .translate([MAP_WIDTH / 2, MAP_HEIGHT / 2])
+    .rotate([rotation[0], rotation[1], 0])
+    .clipAngle(90)
+    .precision(0.45);
+  const pathGen = geoPath(projection);
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const code of countryCodes) {
+    const item = byCode.get(code);
+    if (!item) continue;
+    const [[x0, y0], [x1, y1]] = pathGen.bounds({
+      type: 'Feature',
+      properties: { code: item.code },
+      geometry: item.geometry,
+    });
+    if (
+      Number.isFinite(x0) &&
+      Number.isFinite(y0) &&
+      Number.isFinite(x1) &&
+      Number.isFinite(y1)
+    ) {
+      if (x0 < minX) minX = x0;
+      if (y0 < minY) minY = y0;
+      if (x1 > maxX) maxX = x1;
+      if (y1 > maxY) maxY = y1;
+    }
+  }
+
+  if (!Number.isFinite(minX)) return null;
+  return [
+    [minX, minY],
+    [maxX, maxY],
+  ];
+}

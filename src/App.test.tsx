@@ -1253,4 +1253,63 @@ describe('World Atlas Phase 1 E2E flows', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
     }
   }, 15000);
+
+  it('anticipates the final 3D globe country landing bounds so the Anchored Popover opens without jumping on click or search', async () => {
+    const user = userEvent.setup();
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+
+      const repo = createLocalStorageRepository(createMemoryStorage());
+      repo.save({
+        schemaVersion: 1,
+        trips: [],
+        preferences: { panelMode: 'popover', showAntarctica: false, mapProjection: 'globe' },
+      });
+
+      const { container } = render(<App repository={repo} />);
+
+      // No temporary debug switch in the HUD
+      expect(
+        screen.queryByRole('group', { name: /3D globe popover framing mode/i }),
+      ).not.toBeInTheDocument();
+
+      // 1. Searching a distant country (Japan) immediately places the popover at its final settled spot
+      await user.click(screen.getByRole('button', { name: 'Search countries and territories' }));
+      await user.type(screen.getByRole('searchbox', { name: /Search countries/i }), 'Japan');
+      await user.click(
+        within(screen.getByRole('list', { name: 'Matching countries' })).getByRole('button', {
+          name: /^Japan/i,
+        }),
+      );
+
+      const searchPopover = container.querySelector('.panel-popover') as HTMLElement;
+      expect(searchPopover).not.toBeNull();
+      const searchInitialLeft = searchPopover.style.left;
+      const searchInitialTop = searchPopover.style.top;
+      expect(searchInitialLeft).toMatch(/^\d+px$/);
+
+      await new Promise((r) => setTimeout(r, 980));
+      expect(searchPopover.style.left).toBe(searchInitialLeft);
+      expect(searchPopover.style.top).toBe(searchInitialTop);
+
+      // 2. Clicking a visible country on the 3D globe also places the popover directly at its final spot
+      const koreaPath = container.querySelector('path[data-country-code="KOR"]')!;
+      await user.click(koreaPath);
+      const clickPopover = container.querySelector('.panel-popover') as HTMLElement;
+      expect(clickPopover).not.toBeNull();
+      const clickInitialLeft = clickPopover.style.left;
+      const clickInitialTop = clickPopover.style.top;
+
+      await new Promise((r) => setTimeout(r, 980));
+      expect(clickPopover.style.left).toBe(clickInitialLeft);
+      expect(clickPopover.style.top).toBe(clickInitialTop);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  }, 15000);
 });
