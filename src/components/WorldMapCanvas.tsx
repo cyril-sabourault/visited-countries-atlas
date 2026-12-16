@@ -33,6 +33,7 @@ import {
   computeGlobeFocusForPoints,
   computeGlobePanelOffset,
   computeGlobeScaleForHeightChange,
+  computeGlobeZoomToCursorRotation,
   getAvailableScreenRect,
   type MapBox,
 } from '../utils/cameraFraming';
@@ -215,8 +216,10 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const [globeScale, setGlobeScale] = useState<number>(() => initialGlobeScaleRef.current!);
   const [globeOffset, setGlobeOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isSpinning, setIsSpinning] = useState(false);
+  const [isWheelZooming, setIsWheelZooming] = useState(false);
   const [isAnimatingGlobe, setIsAnimatingGlobe] = useState(false);
   const [isGlobeZoomAnimating, setIsGlobeZoomAnimating] = useState(false);
+  const wheelEndTimerRef = useRef<number | null>(null);
   const globeRotationRef = useRef<[number, number]>(DEFAULT_GLOBE_ROTATION);
   const globeScaleRef = useRef<number>(initialGlobeScaleRef.current);
   const globeScaleTargetRef = useRef<number | null>(null);
@@ -270,13 +273,14 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       true,
       globeRotation,
       BASE_GLOBE_SCALE,
-      isSpinning || isAnimatingGlobe,
+      isSpinning || isWheelZooming || isAnimatingGlobe,
     );
   }, [
     globeRotation,
     isAnimatingGlobe,
     isGlobe,
     isSpinning,
+    isWheelZooming,
     worldMap,
   ]);
 
@@ -328,6 +332,9 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       }
       if (globeOffsetFrameRef.current !== null) {
         window.cancelAnimationFrame(globeOffsetFrameRef.current);
+      }
+      if (wheelEndTimerRef.current !== null) {
+        window.clearTimeout(wheelEndTimerRef.current);
       }
     };
   }, [cancelLongPress, cancelTransformAnimation]);
@@ -494,6 +501,11 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     setHoverPill(null);
     setIsPanning(false);
     setIsSpinning(false);
+    setIsWheelZooming(false);
+    if (wheelEndTimerRef.current !== null) {
+      window.clearTimeout(wheelEndTimerRef.current);
+      wheelEndTimerRef.current = null;
+    }
     globeDragSessionRef.current = null;
     globePinchSessionRef.current = null;
     activeGlobePointersRef.current.clear();
@@ -668,6 +680,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       !panelOpen ||
       selectedCountries.length === 0 ||
       isSpinning ||
+      isWheelZooming ||
       isAnimatingGlobe ||
       isGlobeZoomAnimating ||
       isAnimatingFlat
@@ -697,6 +710,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     isAnimatingGlobe,
     isGlobeZoomAnimating,
     isSpinning,
+    isWheelZooming,
     panelOpen,
     selectedCountries,
     transform,
@@ -774,23 +788,86 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     behavior.translateExtent(extent);
   }, [getLiveViewportAndViewable, isGlobe, viewableMap, viewportSize, worldMap.height, worldMap.width]);
 
-  // 3D Globe mode: wheel zoom + drag-to-spin listeners
+  // 3D Globe mode: wheel zoom-to-cursor + drag-to-spin + pinch-to-midpoint listeners
   useEffect(() => {
     const svgEl = svgRef.current;
     if (!svgEl || !isGlobe) return;
 
+    const getGlobeCursorOffsetSvg = (clientX: number, clientY: number): { dx: number; dy: number } | null => {
+      const rect = svgEl.getBoundingClientRect();
+      const hasRect = rect.width > 0 && rect.height > 0;
+      const rectLeft = hasRect ? rect.left : 0;
+      const rectTop = hasRect ? rect.top : 0;
+      const rectW = hasRect ? rect.width : window.innerWidth || worldMap.width;
+      const rectH = hasRect ? rect.height : window.innerHeight || worldMap.height;
+      if (rectW <= 0 || rectH <= 0) return null;
+
+      const fitScale = Math.min(rectW / worldMap.width, rectH / worldMap.height);
+      if (fitScale <= 0) return null;
+      const offsetX = (rectW - worldMap.width * fitScale) / 2;
+      const offsetY = (rectH - worldMap.height * fitScale) / 2;
+
+      const svgX = (clientX - rectLeft - offsetX) / fitScale;
+      const svgY = (clientY - rectTop - offsetY) / fitScale;
+      const off = globeOffsetRef.current;
+
+      return {
+        dx: svgX - (worldMap.width / 2 + off.x),
+        dy: svgY - (worldMap.height / 2 + off.y),
+      };
+    };
+
+    let wheelRotDirty = false;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       cancelTransformAnimation();
       const factor = Math.exp(-e.deltaY * 0.0018);
-      globeScaleRef.current = Math.max(
+      const prevScale = globeScaleRef.current;
+      const nextScale = Math.max(
         MIN_GLOBE_SCALE,
-        Math.min(MAX_GLOBE_SCALE, globeScaleRef.current * factor),
+        Math.min(MAX_GLOBE_SCALE, prevScale * factor),
       );
+      if (Math.abs(nextScale - prevScale) < 1e-4) return;
+
+      const cursorOffsetSvg = getGlobeCursorOffsetSvg(e.clientX, e.clientY);
+      let rotationChanged = false;
+      if (cursorOffsetSvg) {
+        const prevRot = globeRotationRef.current;
+        const nextRot = computeGlobeZoomToCursorRotation({
+          currentRotation: prevRot,
+          currentScale: prevScale,
+          nextScale,
+          cursorOffsetSvg,
+        });
+        if (nextRot[0] !== prevRot[0] || nextRot[1] !== prevRot[1]) {
+          globeRotationRef.current = nextRot;
+          rotationChanged = true;
+          wheelRotDirty = true;
+        }
+      }
+
+      globeScaleRef.current = nextScale;
+
+      if (rotationChanged) {
+        setIsWheelZooming(true);
+        setHoverPill(null);
+        if (wheelEndTimerRef.current !== null) {
+          window.clearTimeout(wheelEndTimerRef.current);
+        }
+        wheelEndTimerRef.current = window.setTimeout(() => {
+          wheelEndTimerRef.current = null;
+          setIsWheelZooming(false);
+        }, 140);
+      }
+
       if (globeZoomPendingFrameRef.current === null) {
         globeZoomPendingFrameRef.current = window.requestAnimationFrame(() => {
           globeZoomPendingFrameRef.current = null;
           setGlobeScale(globeScaleRef.current);
+          if (wheelRotDirty) {
+            wheelRotDirty = false;
+            setGlobeRotation([...globeRotationRef.current]);
+          }
         });
       }
     };
@@ -801,31 +878,50 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       }
 
-      // Multi-touch pinch-to-zoom (with gentle midpoint drag spin)
+      // Multi-touch pinch-to-zoom anchored at midpoint (with gentle midpoint drag spin)
       const pinch = globePinchSessionRef.current;
       if (pinch && activePointers.size >= 2) {
         const [p1, p2] = Array.from(activePointers.values());
-        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-        if (dist > 4) {
-          const nextScale = Math.max(
-            MIN_GLOBE_SCALE,
-            Math.min(MAX_GLOBE_SCALE, pinch.startScale * (dist / pinch.startDist)),
-          );
-          globeScaleRef.current = nextScale;
-          if (globeZoomPendingFrameRef.current === null) {
-            globeZoomPendingFrameRef.current = window.requestAnimationFrame(() => {
-              globeZoomPendingFrameRef.current = null;
-              setGlobeScale(globeScaleRef.current);
-            });
-          }
-        }
-
         const midX = (p1.x + p2.x) / 2;
         const midY = (p1.y + p2.y) / 2;
         const dx = midX - pinch.lastMidX;
         const dy = midY - pinch.lastMidY;
         pinch.lastMidX = midX;
         pinch.lastMidY = midY;
+
+        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (dist > 4) {
+          const prevScale = globeScaleRef.current;
+          const nextScale = Math.max(
+            MIN_GLOBE_SCALE,
+            Math.min(MAX_GLOBE_SCALE, pinch.startScale * (dist / pinch.startDist)),
+          );
+          const cursorOffsetSvg = getGlobeCursorOffsetSvg(midX, midY);
+          if (cursorOffsetSvg) {
+            const prevRot = globeRotationRef.current;
+            const nextRot = computeGlobeZoomToCursorRotation({
+              currentRotation: prevRot,
+              currentScale: prevScale,
+              nextScale,
+              cursorOffsetSvg,
+            });
+            if (nextRot[0] !== prevRot[0] || nextRot[1] !== prevRot[1]) {
+              globeRotationRef.current = nextRot;
+              wheelRotDirty = true;
+            }
+          }
+          globeScaleRef.current = nextScale;
+          if (globeZoomPendingFrameRef.current === null) {
+            globeZoomPendingFrameRef.current = window.requestAnimationFrame(() => {
+              globeZoomPendingFrameRef.current = null;
+              setGlobeScale(globeScaleRef.current);
+              if (wheelRotDirty) {
+                wheelRotDirty = false;
+                setGlobeRotation([...globeRotationRef.current]);
+              }
+            });
+          }
+        }
 
         if (Math.hypot(dx, dy) > 0.25) {
           const sensitivity = (0.32 * BASE_GLOBE_SCALE) / globeScaleRef.current;
@@ -973,7 +1069,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       window.removeEventListener('pointerup', endSpin);
       window.removeEventListener('pointercancel', endSpin);
     };
-  }, [cancelLongPress, cancelTransformAnimation, isGlobe]);
+  }, [cancelLongPress, cancelTransformAnimation, isGlobe, worldMap.height, worldMap.width]);
 
   const applyTransform = useCallback(
     (next: ZoomTransform, animate = false, duration = 480) => {
@@ -1894,7 +1990,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         </div>
       )}
 
-      {hoverPill && !isInteracting && (
+      {hoverPill && !isInteracting && !isWheelZooming && (
         <div
           className="map-hover-pill"
           style={{ left: `${hoverPill.x}px`, top: `${hoverPill.y}px` }}

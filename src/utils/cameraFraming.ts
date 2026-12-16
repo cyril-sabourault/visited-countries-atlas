@@ -714,3 +714,100 @@ export function computeGlobeScaleForHeightChange(
   const target = Math.max(minScale, Math.min(maxScale, currentScale * ratio));
   return Math.abs(target - currentScale) >= 1 ? target : null;
 }
+
+export interface GlobeZoomToCursorOptions {
+  /** Current d3-geo orthographic rotation [rLon, rLat] in degrees. */
+  currentRotation: [number, number];
+  /** Current orthographic globe scale in SVG viewBox units. */
+  currentScale: number;
+  /** Target orthographic globe scale after applying zoom factor. */
+  nextScale: number;
+  /** Cursor offset from the rendered globe center in SVG viewBox units. */
+  cursorOffsetSvg: { dx: number; dy: number };
+  /** Maximum absolute latitude rotation in degrees (default 75). */
+  maxAbsLat?: number;
+}
+
+/**
+ * Computes the next 3D orthographic globe rotation [rLon, rLat] (north-up, roll = 0)
+ * so the exact geographic point under the mouse cursor (or pinch midpoint) stays pinned
+ * to the same screen pixel when zooming from `currentScale` to `nextScale` (zoom-to-cursor).
+ */
+export function computeGlobeZoomToCursorRotation({
+  currentRotation,
+  currentScale,
+  nextScale,
+  cursorOffsetSvg,
+  maxAbsLat = 75,
+}: GlobeZoomToCursorOptions): [number, number] {
+  if (
+    currentScale <= 0 ||
+    nextScale <= 0 ||
+    Math.abs(nextScale - currentScale) < 1e-4
+  ) {
+    return currentRotation;
+  }
+
+  const u1 = cursorOffsetSvg.dx / currentScale;
+  const v1 = cursorOffsetSvg.dy / currentScale;
+  const r1Sq = u1 * u1 + v1 * v1;
+  // Cursor is outside (or right on the rim of) the visible hemisphere: zoom around center
+  if (r1Sq >= 0.995 * 0.995) {
+    return currentRotation;
+  }
+
+  const u2 = cursorOffsetSvg.dx / nextScale;
+  const v2 = cursorOffsetSvg.dy / nextScale;
+  const r2Sq = u2 * u2 + v2 * v2;
+  // Zooming out shrunk the sphere inside the cursor radius: zoom around center smoothly
+  if (r2Sq >= 0.985 * 0.985) {
+    return currentRotation;
+  }
+
+  // Inverse orthographic projection at currentRotation to find geographic point (lonP, latP)
+  const lon0 = -currentRotation[0] * DEG_TO_RAD;
+  const phi0 = -currentRotation[1] * DEG_TO_RAD;
+  const sinPhi0 = Math.sin(phi0);
+  const cosPhi0 = Math.cos(phi0);
+
+  const y1 = -v1; // North-up math y (SVG y points downward)
+  const z1 = Math.sqrt(Math.max(0, 1 - r1Sq));
+
+  const sinPhiP = Math.max(-1, Math.min(1, y1 * cosPhi0 + z1 * sinPhi0));
+  const phiP = Math.asin(sinPhiP);
+  const cosPhiP = Math.cos(phiP);
+  if (cosPhiP < 1e-4 || Math.abs(u2) >= cosPhiP * 0.999) {
+    return currentRotation;
+  }
+
+  const deltaLon1 = Math.atan2(u1, z1 * cosPhi0 - y1 * sinPhi0);
+  const lonP = lon0 + deltaLon1;
+
+  // Solve forward orthographic equations for new view center (newLon0, newPhi0) so (lonP, phiP) lands at (u2, v2)
+  const asinVal = Math.asin(Math.max(-1, Math.min(1, u2 / cosPhiP)));
+  const deltaLon2 =
+    Math.cos(deltaLon1) >= 0
+      ? asinVal
+      : asinVal >= 0
+        ? Math.PI - asinVal
+        : -Math.PI - asinVal;
+  const newLon0 = lonP - deltaLon2;
+
+  const A = sinPhiP;
+  const B = cosPhiP * Math.cos(deltaLon2);
+  const y2 = -v2;
+  const z2 = Math.sqrt(Math.max(0, 1 - r2Sq));
+
+  const nextSinPhi0 = z2 * A - y2 * B;
+  const nextCosPhi0 = y2 * A + z2 * B;
+  const newPhi0 = Math.atan2(nextSinPhi0, nextCosPhi0);
+
+  const rawRLon = -newLon0 * RAD_TO_DEG;
+  const normRLon = ((((rawRLon + 180) % 360) + 360) % 360) - 180;
+  const clampedRLat = Math.max(-maxAbsLat, Math.min(maxAbsLat, -newPhi0 * RAD_TO_DEG));
+
+  if (!Number.isFinite(normRLon) || !Number.isFinite(clampedRLat)) {
+    return currentRotation;
+  }
+  return [normRLon, clampedRLat];
+}

@@ -1,3 +1,4 @@
+import { geoOrthographic } from 'd3-geo';
 import { describe, expect, it } from 'vitest';
 import {
   computeDefaultFlatTransform,
@@ -11,6 +12,7 @@ import {
   computeGlobeFocusForPoints,
   computeGlobePanelOffset,
   computeGlobeScaleForHeightChange,
+  computeGlobeZoomToCursorRotation,
   getAvailableScreenRect,
   getViewableCenterInSvg,
   mapPointToScreenWithTransform,
@@ -491,5 +493,61 @@ describe('cameraFraming helpers', () => {
     );
     expect(panelExtent[0][0]).toBeCloseTo(fullExtent[0][0], 1);
     expect(panelExtent[1][0]).toBeGreaterThan(fullExtent[1][0] + 300);
+  });
+
+  it('pins the exact geographic point under the cursor during 3D globe zoom-to-cursor (zoom in & zoom out)', () => {
+    const cases: Array<{
+      rotation: [number, number];
+      currentScale: number;
+      nextScale: number;
+      dx: number;
+      dy: number;
+    }> = [
+      // Zoom in on Northern/Eastern hemisphere (Europe/Asia)
+      { rotation: [-12, -24], currentScale: 320, nextScale: 520, dx: 110, dy: -85 },
+      // Zoom in on Southern/Western hemisphere (South America)
+      { rotation: [45, 18], currentScale: 400, nextScale: 780, dx: -140, dy: 120 },
+      // Zoom out while cursor remains inside the shrunken globe
+      { rotation: [-120, -30], currentScale: 900, nextScale: 550, dx: 150, dy: 90 },
+      // Crossing antimeridian (Pacific)
+      { rotation: [172, -15], currentScale: 350, nextScale: 620, dx: -95, dy: -60 },
+    ];
+
+    for (const c of cases) {
+      const beforeProj = geoOrthographic()
+        .scale(c.currentScale)
+        .translate([0, 0])
+        .rotate([c.rotation[0], c.rotation[1], 0])
+        .clipAngle(90);
+
+      const geoUnderCursor = beforeProj.invert!([c.dx, c.dy]);
+      expect(geoUnderCursor).not.toBeNull();
+
+      const nextRotation = computeGlobeZoomToCursorRotation({
+        currentRotation: c.rotation,
+        currentScale: c.currentScale,
+        nextScale: c.nextScale,
+        cursorOffsetSvg: { dx: c.dx, dy: c.dy },
+      });
+
+      const afterProj = geoOrthographic()
+        .scale(c.nextScale)
+        .translate([0, 0])
+        .rotate([nextRotation[0], nextRotation[1], 0])
+        .clipAngle(90);
+
+      const projectedAfter = afterProj(geoUnderCursor!)!;
+      expect(projectedAfter[0]).toBeCloseTo(c.dx, 2);
+      expect(projectedAfter[1]).toBeCloseTo(c.dy, 2);
+    }
+
+    // Cursor outside the globe sphere leaves rotation unchanged
+    const outsideRot = computeGlobeZoomToCursorRotation({
+      currentRotation: [-12, -24],
+      currentScale: 300,
+      nextScale: 450,
+      cursorOffsetSvg: { dx: 350, dy: 0 },
+    });
+    expect(outsideRot).toEqual([-12, -24]);
   });
 });

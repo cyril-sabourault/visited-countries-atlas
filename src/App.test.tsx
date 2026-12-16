@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
 import App from './App';
@@ -888,16 +888,19 @@ describe('World Atlas Phase 1 E2E flows', () => {
     window.dispatchEvent(makeTouchPointer('pointermove', 1, 150, 300));
     window.dispatchEvent(makeTouchPointer('pointermove', 2, 350, 300));
 
-    await new Promise((r) => setTimeout(r, 40));
-    const zoomedInScale = parseScale(group.getAttribute('transform'));
-    expect(zoomedInScale).toBeGreaterThan(initialScale * 1.7);
+    let zoomedInScale = initialScale;
+    await waitFor(() => {
+      zoomedInScale = parseScale(group.getAttribute('transform'));
+      expect(zoomedInScale).toBeGreaterThan(initialScale * 1.7);
+    });
 
     // Pinch fingers closer together (50px apart) -> zooms out cleanly
     window.dispatchEvent(makeTouchPointer('pointermove', 1, 225, 300));
     window.dispatchEvent(makeTouchPointer('pointermove', 2, 275, 300));
-    await new Promise((r) => setTimeout(r, 40));
-    const zoomedOutScale = parseScale(group.getAttribute('transform'));
-    expect(zoomedOutScale).toBeLessThan(zoomedInScale);
+    await waitFor(() => {
+      const zoomedOutScale = parseScale(group.getAttribute('transform'));
+      expect(zoomedOutScale).toBeLessThan(zoomedInScale);
+    });
 
     // Lift both fingers cleanly
     window.dispatchEvent(makeTouchPointer('pointerup', 1, 225, 300));
@@ -1312,4 +1315,55 @@ describe('World Atlas Phase 1 E2E flows', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
     }
   }, 15000);
+
+  it('zooms toward the mouse cursor on the 3D globe when wheel-scrolling', async () => {
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 640 });
+
+      const repo = createLocalStorageRepository(createMemoryStorage());
+      repo.save({
+        schemaVersion: 1,
+        trips: [],
+        preferences: { panelMode: 'popover', showAntarctica: false, mapProjection: 'globe' },
+      });
+
+      const { container } = render(<App repository={repo} />);
+      const svg = container.querySelector('svg.map-svg')!;
+      const group = container.querySelector('svg.map-svg > g')!;
+
+      const parseScale = (attr: string | null): number => {
+        const m = attr?.match(/scale\(([^)]+)\)/);
+        return m ? Number(m[1]) : 1;
+      };
+
+      const franceBefore = container.querySelector('path[data-country-code="FRA"]')!.getAttribute('d');
+      const scaleBefore = parseScale(group.getAttribute('transform'));
+
+      // Wheel zoom IN with cursor offset to the upper-right of the globe center (740, 240 vs center 600, 320)
+      fireEvent(
+        svg,
+        new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          deltaY: -220,
+          clientX: 740,
+          clientY: 240,
+        }),
+      );
+      await waitFor(() => {
+        const scaleAfter = parseScale(group.getAttribute('transform'));
+        const franceAfter = container.querySelector('path[data-country-code="FRA"]')!.getAttribute('d');
+        // Scale increased AND globe rotated toward the cursor (changing the projected country path)
+        expect(scaleAfter).toBeGreaterThan(scaleBefore * 1.25);
+        expect(franceAfter).not.toBe(franceBefore);
+      });
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  });
 });
