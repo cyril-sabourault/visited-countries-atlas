@@ -10,7 +10,12 @@ import {
 } from 'react';
 import { useAtlas } from '../state/AtlasContext';
 import { useRegisterMapPanel, useViewableMapRect } from '../state/MapPanelsContext';
-import { computePopoverPosition, type PopoverCoordinates } from '../utils/popoverPosition';
+import {
+  clampPanelPosition,
+  computePopoverPosition,
+  PANEL_TOP_SAFE,
+  type PopoverCoordinates,
+} from '../utils/popoverPosition';
 import type { PanelDock } from '../utils/viewableMap';
 import { getViewportSize, useIsSmallViewport } from '../utils/viewport';
 import { CountryPanelContent, type PanelDragHandlers } from './CountryPanelContent';
@@ -22,12 +27,16 @@ function clampToViewport(
   height: number,
   margin = 8,
 ): { left: number; top: number } {
-  const maxLeft = Math.max(margin, window.innerWidth - width - margin);
-  const maxTop = Math.max(margin, window.innerHeight - height - margin);
-  return {
-    left: Math.round(Math.max(margin, Math.min(left, maxLeft))),
-    top: Math.round(Math.max(margin, Math.min(top, maxTop))),
-  };
+  return clampPanelPosition(
+    left,
+    top,
+    width,
+    height,
+    window.innerWidth,
+    window.innerHeight,
+    margin,
+    PANEL_TOP_SAFE,
+  );
 }
 
 export function CountryPanelContainer() {
@@ -412,7 +421,7 @@ export function CountryPanelContainer() {
           right: 'auto',
           bottom: 'auto',
           insetInlineEnd: 'auto',
-          maxHeight: 'calc(100dvh - 32px)',
+          maxHeight: 'calc(100dvh - 92px)',
         }
       : undefined;
 

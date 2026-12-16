@@ -48,7 +48,7 @@
   position: fixed;
   z-index: 36;
   width: min(390px, calc(100vw - 24px));
-  max-height: min(80dvh, 580px);
+  max-height: min(80dvh, 580px, calc(100dvh - 88px));
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-hairline-strong);
   box-shadow: var(--shadow-popover);

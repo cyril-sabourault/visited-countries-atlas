@@ -337,6 +337,23 @@ describe('World Atlas Phase 1 E2E flows', () => {
     handle.focus();
     fireEvent.keyDown(handle, { key: 'ArrowRight' });
     expect(parseInt(popover.style.left, 10)).toBe(movedLeft + 20);
+
+    // Dragging upward into the header area stops at the side panels' top offset (72px)
+    fireEvent(
+      handle,
+      new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 200, clientY: 200 }),
+    );
+    fireEvent(
+      window,
+      new MouseEvent('pointermove', { bubbles: true, clientX: 200, clientY: 10 }),
+    );
+    expect(parseInt(popover.style.top, 10)).toBe(72);
+    fireEvent(window, new MouseEvent('pointerup', { bubbles: true, clientX: 200, clientY: 10 }));
+
+    // Keyboard ArrowUp also cannot move the popover above the 72px header boundary
+    handle.focus();
+    fireEvent.keyDown(handle, { key: 'ArrowUp' });
+    expect(parseInt(popover.style.top, 10)).toBe(72);
   });
 
   it('loads curated sample showcase trips from Settings (with multi-country trips, routes, and varied date formats)', async () => {

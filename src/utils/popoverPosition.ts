@@ -40,9 +40,35 @@ interface Candidate {
   fitsCleanly: boolean;
 }
 
+export const PANEL_TOP_SAFE = 72;
+
 function clamp(value: number, min: number, max: number): number {
   if (max < min) return min;
   return Math.max(min, Math.min(value, max));
+}
+
+/**
+ * Clamps a manually dragged panel/popover position to the viewport while confining
+ * its top edge at or below the side panels' top offset (`PANEL_TOP_SAFE = 72px`)
+ * so it never covers the top-left / top-right HUD headers.
+ */
+export function clampPanelPosition(
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  margin = 8,
+  minTop = PANEL_TOP_SAFE,
+): { left: number; top: number } {
+  const effectiveMinTop = Math.max(margin, minTop);
+  const maxLeft = Math.max(margin, viewportWidth - width - margin);
+  const maxTop = Math.max(effectiveMinTop, viewportHeight - height - margin);
+  return {
+    left: Math.round(clamp(left, margin, maxLeft)),
+    top: Math.round(clamp(top, effectiveMinTop, maxTop)),
+  };
 }
 
 function intersectionArea(
@@ -66,7 +92,7 @@ export function computePopoverPosition({
   viewportHeight,
   bounds,
   margin = 16,
-  topSafe = 72,
+  topSafe = PANEL_TOP_SAFE,
   gap = 18,
 }: PopoverLayoutInput): PopoverCoordinates {
   const boundLeft = bounds ? clamp(bounds.left, 0, viewportWidth) : 0;

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { computePopoverPosition, type AnchorBounds } from './popoverPosition';
+import {
+  clampPanelPosition,
+  computePopoverPosition,
+  PANEL_TOP_SAFE,
+  type AnchorBounds,
+} from './popoverPosition';
 
 function overlaps(
   pop: { left: number; top: number; width: number; height: number },
@@ -130,5 +135,31 @@ describe('utils/popoverPosition', () => {
     expect(pos.placement).toBe('right');
     expect(pos.left).toBeGreaterThanOrEqual(leftDrawerViewable.left + 16);
     expect(overlaps({ ...pos, width: popW, height: popH }, countryNearDrawer)).toBe(false);
+  });
+
+  describe('clampPanelPosition', () => {
+    it('confines dragged panel top to PANEL_TOP_SAFE (side panel top) so it cannot cover headers', () => {
+      const clampedNegative = clampPanelPosition(120, -40, popW, popH, vw, vh);
+      expect(clampedNegative.top).toBe(PANEL_TOP_SAFE);
+      expect(clampedNegative.left).toBe(120);
+
+      const clampedHeaderZone = clampPanelPosition(120, 20, popW, popH, vw, vh);
+      expect(clampedHeaderZone.top).toBe(PANEL_TOP_SAFE);
+    });
+
+    it('still clamps bottom, left, and right edges cleanly within viewport margins', () => {
+      const clamped = clampPanelPosition(vw, vh, popW, popH, vw, vh, 8);
+      expect(clamped.left).toBe(vw - popW - 8);
+      expect(clamped.top).toBe(vh - popH - 8);
+
+      const clampedLeft = clampPanelPosition(-50, 200, popW, popH, vw, vh, 8);
+      expect(clampedLeft.left).toBe(8);
+      expect(clampedLeft.top).toBe(200);
+    });
+
+    it('preserves PANEL_TOP_SAFE even when the viewport is shorter than the panel', () => {
+      const clamped = clampPanelPosition(100, 10, popW, popH, vw, 400, 8);
+      expect(clamped.top).toBe(PANEL_TOP_SAFE);
+    });
   });
 });
