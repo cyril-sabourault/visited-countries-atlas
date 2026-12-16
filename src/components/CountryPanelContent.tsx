@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -39,6 +40,7 @@ interface CountryPanelContentProps {
   dragHandlers?: PanelDragHandlers;
   collapsible?: boolean;
   isCollapsed?: boolean;
+  animateCollapse?: boolean;
   onToggleCollapse?: () => void;
   dirtyPromptVisible: boolean;
   onDirtyChange: (dirty: boolean) => void;
@@ -118,6 +120,7 @@ export function CountryPanelContent({
   dragHandlers,
   collapsible = false,
   isCollapsed = false,
+  animateCollapse = false,
   onToggleCollapse,
   dirtyPromptVisible,
   onDirtyChange,
@@ -136,6 +139,51 @@ export function CountryPanelContent({
     setMapPickMode,
     setDraftRoutePreview,
   } = useAtlas();
+
+  const collapseRegionRef = useRef<HTMLDivElement | null>(null);
+  const [visualCollapsed, setVisualCollapsed] = useState(isCollapsed);
+  const [contentHidden, setContentHidden] = useState(isCollapsed);
+  const prevCollapsedPropRef = useRef(isCollapsed);
+
+  useLayoutEffect(() => {
+    const prev = prevCollapsedPropRef.current;
+    prevCollapsedPropRef.current = isCollapsed;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const regionEl = collapseRegionRef.current;
+    const hasLayout = Boolean(regionEl && regionEl.getBoundingClientRect().height > 0);
+
+    if (isCollapsed) {
+      setVisualCollapsed(true);
+      if (prev === false && animateCollapse && !prefersReduced && hasLayout) {
+        const timer = window.setTimeout(() => {
+          setContentHidden(true);
+        }, 380);
+        return () => window.clearTimeout(timer);
+      }
+      setContentHidden(true);
+      return;
+    }
+
+    // Expanding: expose content first while still at 0fr, then animate 0fr -> 1fr on next frame
+    setContentHidden(false);
+    if (
+      prev === true &&
+      animateCollapse &&
+      !prefersReduced &&
+      typeof window !== 'undefined' &&
+      typeof window.requestAnimationFrame === 'function'
+    ) {
+      void regionEl?.offsetHeight;
+      const rafId = window.requestAnimationFrame(() => {
+        setVisualCollapsed(false);
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+    setVisualCollapsed(false);
+  }, [animateCollapse, isCollapsed]);
 
   const isMultiSelection = countries.length > 1;
   const primaryCountry = countries[0];
@@ -704,8 +752,18 @@ export function CountryPanelContent({
         </div>
       )}
 
-      {mode === 'memory' && isVisited ? (
-        <div className="panel-body" hidden={isCollapsed}>
+      <div
+        ref={collapseRegionRef}
+        className={`panel-collapse-region ${visualCollapsed ? 'is-collapsed' : ''}`}
+        onTransitionEnd={(e) => {
+          if (e.target === e.currentTarget && e.propertyName === 'grid-template-rows' && isCollapsed) {
+            setContentHidden(true);
+          }
+        }}
+      >
+        <div className="panel-collapse-inner">
+          {mode === 'memory' && isVisited ? (
+            <div className="panel-body" hidden={contentHidden}>
           <div className="memory-toolbar">
             <span className="memory-count">
               {trips.length} {trips.length === 1 ? 'trip recorded' : 'trips recorded'}
@@ -794,7 +852,7 @@ export function CountryPanelContent({
           </ul>
         </div>
       ) : (
-        <form className="trip-form-shell" hidden={isCollapsed} onSubmit={handleSubmit} noValidate>
+        <form className="trip-form-shell" hidden={contentHidden} onSubmit={handleSubmit} noValidate>
           <div className="trip-form-scroll">
             {/* Destinations in this trip (supports clicking directly on map OR searching!) */}
             <div className="trip-countries-section">
@@ -1106,6 +1164,8 @@ export function CountryPanelContent({
           </footer>
         </form>
       )}
+        </div>
+      </div>
 
       <ConfirmDeleteModal
         open={tripPendingDelete !== null}

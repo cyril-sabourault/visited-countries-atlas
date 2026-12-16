@@ -10,6 +10,8 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import type { PanelMode } from '../domain/types';
+import type { ProjectedCountry } from '../map/worldData';
 import { useAtlas } from '../state/AtlasContext';
 import {
   useDockedMapPanels,
@@ -45,6 +47,16 @@ function clampToViewport(
   );
 }
 
+const NOOP = () => {};
+
+interface ClosingSidePanelSnapshot {
+  countries: ProjectedCountry[];
+  panelMode: PanelMode;
+  isSmallViewport: boolean;
+  isCollapsed: boolean;
+  sidePanelShiftPx: number;
+}
+
 export function CountryPanelContainer() {
   const {
     selectedCountries,
@@ -72,6 +84,7 @@ export function CountryPanelContainer() {
   const [dragPosition, setDragPosition] = useState<{ left: number; top: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [dragAnnouncement, setDragAnnouncement] = useState('');
+  const [closingSidePanel, setClosingSidePanel] = useState<ClosingSidePanelSnapshot | null>(null);
 
   const dragSessionRef = useRef<{
     pointerId: number;
@@ -82,6 +95,13 @@ export function CountryPanelContainer() {
     moved: boolean;
   } | null>(null);
   const announcementTimerRef = useRef<number | null>(null);
+  const lastOpenSidePanelRef = useRef<ClosingSidePanelSnapshot | null>(null);
+  const wasVisibleSidePanelRef = useRef(false);
+  const closingTimerRef = useRef<number | null>(null);
+  const mobileExpandedHeightRef = useRef<number>(0);
+  const mobileHeaderHeightRef = useRef<number>(0);
+  const mobileCollapseLockUntilRef = useRef<number>(0);
+  const prevMobileCollapsedRef = useRef<boolean | null>(null);
 
   const isVisible = panelOpen && selectedCountries.length > 0;
   const effectivePanelMode = isSmallViewport ? 'side-panel' : preferences.panelMode;
@@ -103,13 +123,31 @@ export function CountryPanelContainer() {
   useLayoutEffect(() => {
     if (!isVisible || !isSmallViewport) {
       setMobilePanelHeight(0);
+      prevMobileCollapsedRef.current = null;
       return;
     }
 
     const el = containerRef.current;
-    const reportHeight = () => {
+    const prevCollapsed = prevMobileCollapsedRef.current;
+    prevMobileCollapsedRef.current = isCollapsed;
+
+    const readHeaderHeight = () => {
+      const header = el?.querySelector('.panel-header');
+      const h = header ? header.getBoundingClientRect().height : 0;
+      if (h > 0) mobileHeaderHeightRef.current = h;
+      return mobileHeaderHeightRef.current;
+    };
+
+    const reportHeight = (fromObserver = false) => {
+      if (fromObserver && performance.now() < mobileCollapseLockUntilRef.current) {
+        return;
+      }
       const measured = el ? el.getBoundingClientRect().height : 0;
       if (measured > 0) {
+        if (!isCollapsed) {
+          mobileExpandedHeightRef.current = measured;
+        }
+        readHeaderHeight();
         setMobilePanelHeight(Math.round(measured + 12));
       } else {
         // Fallback for non-layout test environments (jsdom)
@@ -117,18 +155,37 @@ export function CountryPanelContainer() {
       }
     };
 
-    reportHeight();
+    const didToggleCollapse = prevCollapsed !== null && prevCollapsed !== isCollapsed;
+    let settleTimer: number | null = null;
+    if (didToggleCollapse) {
+      const headerH = readHeaderHeight();
+      const targetHeight = isCollapsed ? headerH : mobileExpandedHeightRef.current;
+      if (targetHeight > 0) {
+        mobileCollapseLockUntilRef.current = performance.now() + 390;
+        setMobilePanelHeight(Math.round(targetHeight + 12));
+        settleTimer = window.setTimeout(() => {
+          mobileCollapseLockUntilRef.current = 0;
+          reportHeight(false);
+        }, 400);
+      } else {
+        reportHeight(false);
+      }
+    } else {
+      reportHeight(false);
+    }
 
     let observer: ResizeObserver | null = null;
     if (el && typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(reportHeight);
+      observer = new ResizeObserver(() => reportHeight(true));
       observer.observe(el);
     }
-    window.addEventListener('resize', reportHeight);
+    const onResize = () => reportHeight(false);
+    window.addEventListener('resize', onResize);
 
     return () => {
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
       observer?.disconnect();
-      window.removeEventListener('resize', reportHeight);
+      window.removeEventListener('resize', onResize);
     };
   }, [isCollapsed, isSmallViewport, isVisible, selectionKey, setMobilePanelHeight]);
 
@@ -136,6 +193,9 @@ export function CountryPanelContainer() {
     return () => {
       if (announcementTimerRef.current !== null) {
         window.clearTimeout(announcementTimerRef.current);
+      }
+      if (closingTimerRef.current !== null) {
+        window.clearTimeout(closingTimerRef.current);
       }
     };
   }, []);
@@ -438,13 +498,127 @@ export function CountryPanelContainer() {
     },
   });
 
+  // Track open Side Panel snapshot so closing it smoothly slides out to the right (500ms)
+  useLayoutEffect(() => {
+    const isSideOpen = isVisible && !isPopover;
+    if (isSideOpen) {
+      lastOpenSidePanelRef.current = {
+        countries: selectedCountries,
+        panelMode: effectivePanelMode,
+        isSmallViewport,
+        isCollapsed,
+        sidePanelShiftPx,
+      };
+      wasVisibleSidePanelRef.current = true;
+      if (closingSidePanel !== null) {
+        if (closingTimerRef.current !== null) {
+          window.clearTimeout(closingTimerRef.current);
+          closingTimerRef.current = null;
+        }
+        setClosingSidePanel(null);
+      }
+      return;
+    }
+
+    if (isVisible && isPopover) {
+      // Switched to Anchored Popover without closing
+      wasVisibleSidePanelRef.current = false;
+      lastOpenSidePanelRef.current = null;
+      if (closingSidePanel !== null) {
+        setClosingSidePanel(null);
+      }
+      return;
+    }
+
+    // Panel closed: play slide-out-right animation if it was a Side Panel
+    if (wasVisibleSidePanelRef.current && lastOpenSidePanelRef.current) {
+      wasVisibleSidePanelRef.current = false;
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (!prefersReduced) {
+        const snapshot = lastOpenSidePanelRef.current;
+        setClosingSidePanel(snapshot);
+        if (closingTimerRef.current !== null) {
+          window.clearTimeout(closingTimerRef.current);
+        }
+        closingTimerRef.current = window.setTimeout(() => {
+          closingTimerRef.current = null;
+          setClosingSidePanel(null);
+        }, 540);
+      }
+    }
+  }, [
+    closingSidePanel,
+    effectivePanelMode,
+    isCollapsed,
+    isPopover,
+    isSmallViewport,
+    isVisible,
+    selectedCountries,
+    sidePanelShiftPx,
+  ]);
+
   const liveRegion = (
     <div className="visually-hidden" aria-live="polite">
       {dragAnnouncement}
     </div>
   );
 
-  if (!isVisible) return liveRegion;
+  if (!isVisible) {
+    if (!closingSidePanel) return liveRegion;
+
+    const closingStyle: CSSProperties | undefined =
+      !closingSidePanel.isSmallViewport && closingSidePanel.sidePanelShiftPx > 0
+        ? ({ '--panel-shift-x': `${closingSidePanel.sidePanelShiftPx}px` } as CSSProperties)
+        : undefined;
+
+    return (
+      <>
+        {liveRegion}
+        <aside
+          aria-hidden="true"
+          {...({ inert: '' } as Record<string, string>)}
+          data-collapsed={
+            closingSidePanel.isSmallViewport
+              ? closingSidePanel.isCollapsed
+                ? 'true'
+                : 'false'
+              : undefined
+          }
+          className={`panel-shell panel-side is-closing ${
+            closingSidePanel.isCollapsed ? 'is-collapsed' : ''
+          }`}
+          style={closingStyle}
+          onAnimationEnd={(e) => {
+            if (e.target !== e.currentTarget) return;
+            if (closingTimerRef.current !== null) {
+              window.clearTimeout(closingTimerRef.current);
+              closingTimerRef.current = null;
+            }
+            setClosingSidePanel(null);
+          }}
+        >
+          <CountryPanelContent
+            countries={closingSidePanel.countries}
+            headingId={`${headingId}-closing`}
+            headingLevel={2}
+            panelMode={closingSidePanel.panelMode}
+            canSwitchPanelMode={!closingSidePanel.isSmallViewport}
+            onSwitchPanelMode={NOOP}
+            collapsible={closingSidePanel.isSmallViewport}
+            isCollapsed={closingSidePanel.isCollapsed}
+            animateCollapse={false}
+            dirtyPromptVisible={false}
+            onDirtyChange={NOOP}
+            onDismissDirtyPrompt={NOOP}
+            onRequestClose={NOOP}
+            onForceClose={NOOP}
+          />
+        </aside>
+      </>
+    );
+  }
 
   const style: CSSProperties | undefined = isPopover
     ? resolvedLeft !== undefined && resolvedTop !== undefined
@@ -481,6 +655,7 @@ export function CountryPanelContainer() {
           dragHandlers={isDraggable ? dragHandlers : undefined}
           collapsible={isCollapsible}
           isCollapsed={isCollapsed}
+          animateCollapse={isSmallViewport}
           onToggleCollapse={() => setPanelCollapsed(!isCollapsed)}
           dirtyPromptVisible={dirtyPromptVisible}
           onDirtyChange={setPanelDirty}

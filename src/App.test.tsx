@@ -912,15 +912,19 @@ describe('World Atlas Phase 1 E2E flows', () => {
 
       await user.click(within(mobilePanel).getByRole('button', { name: 'Collapse France panel' }));
       expect(mobilePanel.getAttribute('data-collapsed')).toBe('true');
+      expect(mobilePanel.querySelector('.panel-collapse-region')).toHaveClass('is-collapsed');
       expect(within(mobilePanel).getByLabelText(/Memories, notes/i)).not.toBeVisible();
 
       await new Promise((r) => setTimeout(r, 760));
       const collapsedTy = parseTranslateY(group.getAttribute('transform'));
       expect(collapsedTy).toBeGreaterThan(expandedTy + 100);
 
-      // Expand again -> form state preserved & map glides back up above the expanded panel
+      // Expand again -> form state preserved, collapse region uncollapses, & map glides back up above the expanded panel
       await user.click(within(mobilePanel).getByRole('button', { name: 'Expand France panel' }));
       expect(within(mobilePanel).getByLabelText(/Memories, notes/i)).toHaveValue('Nice coast');
+      await waitFor(() => {
+        expect(mobilePanel.querySelector('.panel-collapse-region')).not.toHaveClass('is-collapsed');
+      });
       await new Promise((r) => setTimeout(r, 760));
       const reExpandedTy = parseTranslateY(group.getAttribute('transform'));
       expect(reExpandedTy).toBeLessThan(collapsedTy - 100);
@@ -1198,8 +1202,15 @@ describe('World Atlas Phase 1 E2E flows', () => {
       expect(desktopHud).toHaveClass('is-adapted');
       expect(desktopHud.style.getPropertyValue('--hud-target-end')).toBe('856px');
 
-      // Closing France Side Panel while Settings stays open on the right -> HUD sits left of Settings (390 + 20 + 20 = 430px)
+      // Closing France Side Panel while Settings stays open on the right -> plays right slide-out animation (.is-closing)
+      // while immediately freeing HUD to sit left of Settings (390 + 20 + 20 = 430px)
       await user.click(within(franceDialog).getByRole('button', { name: /Close/i }));
+      expect(screen.queryByRole('dialog', { name: 'France' })).not.toBeInTheDocument();
+      const closingSidePanel = desktopContainer.querySelector('.panel-side.is-closing') as HTMLElement;
+      expect(closingSidePanel).not.toBeNull();
+      expect(closingSidePanel).toHaveAttribute('aria-hidden', 'true');
+      fireEvent.animationEnd(closingSidePanel);
+      expect(desktopContainer.querySelector('.panel-side.is-closing')).toBeNull();
       expect(desktopHud).toHaveClass('is-adapted');
       expect(desktopHud.style.getPropertyValue('--hud-target-end')).toBe('430px');
 
