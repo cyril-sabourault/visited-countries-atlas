@@ -351,11 +351,15 @@
   margin: 0 2px;
 }
 
-/* Bottom-right zoom controls */
+/* Bottom-right zoom controls — floats at the bottom-right of the viewable map */
 .hud-bottom-right {
+  --hud-base-bottom: 20px;
+  --hud-base-end: 20px;
+  --hud-target-bottom: var(--hud-base-bottom);
+  --hud-target-end: var(--hud-base-end);
   position: fixed;
-  bottom: 20px;
-  inset-inline-end: 20px;
+  bottom: var(--hud-base-bottom);
+  inset-inline-end: var(--hud-base-end);
   z-index: 30;
   display: flex;
   flex-direction: column;
@@ -366,6 +370,26 @@
   border: 1px solid var(--color-hairline);
   box-shadow: var(--shadow-hud);
   backdrop-filter: blur(10px);
+  transform: translate3d(
+    calc(-1 * max(0px, var(--hud-target-end) - var(--hud-base-end))),
+    calc(-1 * max(0px, var(--hud-target-bottom) - var(--hud-base-bottom))),
+    0
+  );
+  transition: transform var(--duration-normal) var(--ease-out-quart);
+}
+
+:dir(rtl) .hud-bottom-right {
+  transform: translate3d(
+    max(0px, var(--hud-target-end) - var(--hud-base-end)),
+    calc(-1 * max(0px, var(--hud-target-bottom) - var(--hud-base-bottom))),
+    0
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-bottom-right {
+    transition: none;
+  }
 }
 
 .hud-zoom-btn {
@@ -533,8 +557,8 @@
   }
 
   .hud-bottom-right {
-    bottom: 14px;
-    inset-inline-end: 12px;
+    --hud-base-bottom: 14px;
+    --hud-base-end: 12px;
   }
 }
 
@@ -565,7 +589,7 @@
   }
 
   .hud-bottom-right {
-    bottom: calc(108px + env(safe-area-inset-bottom, 0px));
-    inset-inline-end: 12px;
+    --hud-base-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+    --hud-base-end: 12px;
   }
 }

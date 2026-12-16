@@ -1,6 +1,12 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useAtlas } from '../state/AtlasContext';
-import { useIsSmallViewport } from '../utils/viewport';
+import { useMapPanels } from '../state/MapPanelsContext';
+import {
+  computeBottomRightHudPosition,
+  DEFAULT_ZOOM_HUD_SIZE,
+  type HudSize,
+} from '../utils/viewableMap';
+import { useIsSmallViewport, useViewportSize } from '../utils/viewport';
 import { CountrySearch } from './CountrySearch';
 import { UserAvatar } from './UserAvatar';
 
@@ -31,8 +37,12 @@ export function MinimalCornerHUD({
   } = useAtlas();
 
   const isSmallViewport = useIsSmallViewport();
+  const viewport = useViewportSize();
+  const mapPanels = useMapPanels();
   const [mobileCounterOpen, setMobileCounterOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [hudSize, setHudSize] = useState<HudSize>(DEFAULT_ZOOM_HUD_SIZE);
+  const zoomHudRef = useRef<HTMLDivElement | null>(null);
   const counterId = useId();
 
   useEffect(() => {
@@ -40,6 +50,41 @@ export function MinimalCornerHUD({
       setMobileCounterOpen(false);
     }
   }, [isSmallViewport]);
+
+  useLayoutEffect(() => {
+    const el = zoomHudRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.offsetWidth;
+      const h = el.offsetHeight;
+      if (w > 0 && h > 0) {
+        setHudSize((prev) =>
+          prev.width === w && prev.height === h ? prev : { width: w, height: h },
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const hudPosition = useMemo(
+    () => computeBottomRightHudPosition(viewport, mapPanels, hudSize),
+    [hudSize, mapPanels, viewport],
+  );
+
+  const hudStyle = useMemo<CSSProperties | undefined>(
+    () =>
+      hudPosition.adapted
+        ? ({
+            '--hud-target-end': `${hudPosition.right}px`,
+            '--hud-target-bottom': `${hudPosition.bottom}px`,
+          } as CSSProperties)
+        : undefined,
+    [hudPosition.adapted, hudPosition.bottom, hudPosition.right],
+  );
 
   const showCounter = !isSmallViewport || mobileCounterOpen;
 
@@ -153,8 +198,14 @@ export function MinimalCornerHUD({
         </div>
       </nav>
 
-      {/* Bottom-Right: Compact Zoom & Reset Controls */}
-      <div className="hud-bottom-right" role="group" aria-label="Map zoom controls">
+      {/* Bottom-Right: Compact Zoom & Reset Controls (adapts to viewable map) */}
+      <div
+        ref={zoomHudRef}
+        className={`hud-bottom-right${hudPosition.adapted ? ' is-adapted' : ''}`}
+        role="group"
+        aria-label="Map zoom controls"
+        style={hudStyle}
+      >
         <button
           type="button"
           className="hud-zoom-btn"

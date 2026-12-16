@@ -1045,4 +1045,110 @@ describe('World Atlas Phase 1 E2E flows', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
     }
   });
+
+  it('adapts the bottom-right zoom HUD to the viewable map as desktop and mobile panels open, collapse, drag, and close', async () => {
+    const user = userEvent.setup();
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+
+    try {
+      // 1. Desktop (1280x800): Side Panel shifts zoom HUD left; closing/switching restores it
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+
+      const desktopRepo = createLocalStorageRepository(createMemoryStorage());
+      desktopRepo.save({
+        schemaVersion: 1,
+        trips: [],
+        preferences: { panelMode: 'side-panel', showAntarctica: false, mapProjection: 'flat' },
+      });
+
+      const { container: desktopContainer, unmount: unmountDesktop } = render(
+        <App repository={desktopRepo} />,
+      );
+      const desktopHud = desktopContainer.querySelector('.hud-bottom-right') as HTMLElement;
+      expect(desktopHud).not.toHaveClass('is-adapted');
+
+      // Open France in Side Panel -> HUD adapts to sit left of the 410px right panel (410 + 20 + 20 = 450px)
+      await user.click(desktopContainer.querySelector('path[data-country-code="FRA"]')!);
+      expect(desktopHud).toHaveClass('is-adapted');
+      expect(desktopHud.style.getPropertyValue('--hud-target-end')).toBe('450px');
+      expect(desktopHud.style.getPropertyValue('--hud-target-bottom')).toBe('20px');
+
+      // Opening All Trips drawer on the left keeps HUD anchored cleanly to the right edge of the middle viewable strip
+      await user.click(screen.getByRole('button', { name: 'All Trips' }));
+      expect(desktopHud).toHaveClass('is-adapted');
+      expect(desktopHud.style.getPropertyValue('--hud-target-end')).toBe('450px');
+
+      // Closing France Side Panel while All Trips remains open on the left -> HUD returns to bottom-right
+      const franceDialog = screen.getByRole('dialog', { name: 'France' });
+      await user.click(within(franceDialog).getByRole('button', { name: /Close/i }));
+      expect(desktopHud).not.toHaveClass('is-adapted');
+
+      // Switch to Anchored Popover, open France, drag popover over the bottom-right corner -> HUD dodges it
+      await user.click(screen.getByRole('button', { name: 'All Trips' }));
+      await user.click(desktopContainer.querySelector('path[data-country-code="FRA"]')!);
+      await user.click(screen.getByRole('button', { name: 'Switch to anchored popover' }));
+
+      const handle = screen.getByRole('button', { name: /Move France panel/i });
+      fireEvent(
+        handle,
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 0, clientY: 0 }),
+      );
+      fireEvent(
+        window,
+        new MouseEvent('pointermove', { bubbles: true, clientX: 880, clientY: 360 }),
+      );
+      fireEvent(
+        window,
+        new MouseEvent('pointerup', { bubbles: true, clientX: 880, clientY: 360 }),
+      );
+      expect(desktopHud).toHaveClass('is-adapted');
+      expect(parseInt(desktopHud.style.getPropertyValue('--hud-target-end'), 10)).toBeGreaterThan(
+        350,
+      );
+
+      // Drag popover away to the top-left -> HUD returns to default bottom-right
+      fireEvent(
+        handle,
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 0, clientY: 0 }),
+      );
+      fireEvent(
+        window,
+        new MouseEvent('pointermove', { bubbles: true, clientX: 40, clientY: 90 }),
+      );
+      fireEvent(window, new MouseEvent('pointerup', { bubbles: true, clientX: 40, clientY: 90 }));
+      expect(desktopHud).not.toHaveClass('is-adapted');
+
+      unmountDesktop();
+
+      // 2. Mobile (390x844): HUD floats at default bottom-right when closed, above bottom-sheet when open, and glides down on collapse
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+
+      const mobileRepo = createLocalStorageRepository(createMemoryStorage());
+      const { container: mobileContainer } = render(<App repository={mobileRepo} />);
+      const mobileHud = mobileContainer.querySelector('.hud-bottom-right') as HTMLElement;
+      expect(mobileHud).not.toHaveClass('is-adapted');
+
+      // Open France -> mobile bottom-sheet opens expanded (~46% height = 388px) -> HUD sits 12px above (400px)
+      await user.click(mobileContainer.querySelector('path[data-country-code="FRA"]')!);
+      expect(mobileHud).toHaveClass('is-adapted');
+      const expandedBottom = parseInt(mobileHud.style.getPropertyValue('--hud-target-bottom'), 10);
+      expect(expandedBottom).toBeGreaterThan(350);
+
+      // Collapse mobile bottom-sheet -> HUD glides down to sit 12px above the collapsed header (76 + 12 = 88px)
+      const mobilePanel = screen.getByRole('dialog', { name: 'France' });
+      await user.click(within(mobilePanel).getByRole('button', { name: 'Collapse France panel' }));
+      expect(mobileHud).toHaveClass('is-adapted');
+      expect(mobileHud.style.getPropertyValue('--hud-target-bottom')).toBe('88px');
+
+      // Close mobile bottom-sheet -> HUD returns to default bottom-right
+      await user.click(within(mobilePanel).getByRole('button', { name: /Close/i }));
+      expect(mobileHud).not.toHaveClass('is-adapted');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  });
 });

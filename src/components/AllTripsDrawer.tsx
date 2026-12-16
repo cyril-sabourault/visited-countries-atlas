@@ -1,8 +1,9 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { compareTripsChronologically, formatTripDate, MONTH_NAMES } from '../domain/date';
 import type { SortDirection, TripRecord } from '../domain/types';
 import { getNormalizedCountries } from '../map/worldData';
 import { useAtlas } from '../state/AtlasContext';
+import { getLeftDrawerFallbackRect, useRegisterMapPanel } from '../state/MapPanelsContext';
 import { hasLinksInText } from '../utils/linkify';
 
 interface TimelineMonthBucket {
@@ -77,6 +78,15 @@ export function AllTripsDrawer() {
   const { allTripsOpen, setAllTripsOpen, trips, worldMap, selectCountriesAndFocus } = useAtlas();
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const headingId = useId();
+  const drawerRef = useRef<HTMLElement | null>(null);
+
+  useRegisterMapPanel({
+    id: 'all-trips-drawer',
+    active: allTripsOpen,
+    ref: drawerRef,
+    dock: 'auto-drawer',
+    getFallbackRect: getLeftDrawerFallbackRect,
+  });
 
   const allCountryNames = useMemo(() => {
     const map = new Map<string, string>();
@@ -145,6 +155,7 @@ export function AllTripsDrawer() {
 
   return (
     <aside
+      ref={drawerRef}
       id="all-trips-drawer"
       role="dialog"
       aria-labelledby={headingId}

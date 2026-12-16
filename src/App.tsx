@@ -7,6 +7,7 @@ import { SettingsDrawer } from './components/SettingsDrawer';
 import { SyncConflictModal } from './components/SyncConflictModal';
 import { WorldMapCanvas, type WorldMapHandle } from './components/WorldMapCanvas';
 import { AtlasProvider } from './state/AtlasContext';
+import { MapPanelsProvider } from './state/MapPanelsContext';
 import type { AtlasRepository } from './storage/atlasStorage';
 import type { CloudSyncAdapter } from './storage/cloudSync';
 import {
@@ -54,7 +55,9 @@ function AtlasShell() {
 export function App({ repository, cloudSync }: AppProps) {
   return (
     <AtlasProvider repository={repository} cloudSync={cloudSync}>
-      <AtlasShell />
+      <MapPanelsProvider>
+        <AtlasShell />
+      </MapPanelsProvider>
     </AtlasProvider>
   );
 }

@@ -9,8 +9,10 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { useAtlas } from '../state/AtlasContext';
+import { useRegisterMapPanel } from '../state/MapPanelsContext';
 import { computePopoverPosition, type PopoverCoordinates } from '../utils/popoverPosition';
-import { useIsSmallViewport } from '../utils/viewport';
+import type { PanelDock } from '../utils/viewableMap';
+import { getViewportSize, useIsSmallViewport } from '../utils/viewport';
 import { CountryPanelContent, type PanelDragHandlers } from './CountryPanelContent';
 
 function clampToViewport(
@@ -337,6 +339,58 @@ export function CountryPanelContainer() {
     };
   }, [dragPosition, isPopover, isVisible, recalculatePopover]);
 
+  const resolvedLeft = dragPosition?.left ?? popoverCoords?.left;
+  const resolvedTop = dragPosition?.top ?? popoverCoords?.top;
+  const panelDock: PanelDock = isSmallViewport
+    ? 'bottom'
+    : !isPopover && !dragPosition
+      ? 'right'
+      : 'floating';
+
+  useRegisterMapPanel({
+    id: 'country-panel',
+    active: isVisible,
+    ref: containerRef,
+    dock: panelDock,
+    layoutKey: `${panelDock}:${resolvedLeft ?? 'auto'}:${resolvedTop ?? 'auto'}:${
+      isCollapsible && isCollapsed ? 1 : 0
+    }:${selectionKey}`,
+    getFallbackRect: () => {
+      const { width: vw, height: vh } = getViewportSize();
+      if (isSmallViewport) {
+        const occupiedBottom = isCollapsed ? 76 : Math.round(vh * 0.46);
+        return {
+          left: 12,
+          top: Math.max(0, vh - occupiedBottom),
+          right: Math.max(12, vw - 12),
+          bottom: Math.max(0, vh - 12),
+        };
+      }
+      if (!isPopover && !dragPosition) {
+        const w = Math.min(410, Math.max(0, vw - 32));
+        return {
+          left: Math.max(0, vw - 20 - w),
+          top: 72,
+          right: Math.max(0, vw - 20),
+          bottom: Math.max(72, vh - 20),
+        };
+      }
+      const w = Math.min(isPopover ? 390 : 410, Math.max(0, vw - 24));
+      const h =
+        isCollapsible && isCollapsed
+          ? 76
+          : Math.min(Math.round(vh * 0.8), isPopover ? 480 : Math.max(120, vh - 92));
+      const left = resolvedLeft ?? Math.round((vw - w) / 2);
+      const top = resolvedTop ?? 76;
+      return {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+      };
+    },
+  });
+
   const liveRegion = (
     <div className="visually-hidden" aria-live="polite">
       {dragAnnouncement}
@@ -344,9 +398,6 @@ export function CountryPanelContainer() {
   );
 
   if (!isVisible) return liveRegion;
-
-  const resolvedLeft = dragPosition?.left ?? popoverCoords?.left;
-  const resolvedTop = dragPosition?.top ?? popoverCoords?.top;
 
   const style = isPopover
     ? resolvedLeft !== undefined && resolvedTop !== undefined

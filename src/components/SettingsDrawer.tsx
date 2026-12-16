@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { createMockTrips } from '../data/mockTrips';
 import type { PanelMode, SyncStatus, TripRecord } from '../domain/types';
 import { useAtlas } from '../state/AtlasContext';
+import { getLeftDrawerFallbackRect, useRegisterMapPanel } from '../state/MapPanelsContext';
 import { parseAtlasImport, serializeAtlasExport } from '../storage/atlasStorage';
 import { useIsSmallViewport } from '../utils/viewport';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
@@ -81,8 +82,17 @@ export function SettingsDrawer() {
   const antarcticaId = useId();
   const importInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
   const { stored: storedTheme, isDark, toggle: toggleTheme } = useColorScheme();
   const isSmallViewport = useIsSmallViewport();
+
+  useRegisterMapPanel({
+    id: 'settings-drawer',
+    active: settingsOpen,
+    ref: drawerRef,
+    dock: 'auto-drawer',
+    getFallbackRect: getLeftDrawerFallbackRect,
+  });
 
   const [pendingAction, setPendingAction] = useState<PendingDataAction>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -236,6 +246,7 @@ export function SettingsDrawer() {
   return (
     <>
       <aside
+        ref={drawerRef}
         id="settings-drawer"
         role="dialog"
         aria-labelledby={headingId}
