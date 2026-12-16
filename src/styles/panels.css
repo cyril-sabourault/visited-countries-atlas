@@ -884,6 +884,14 @@ button.trip-country-pill:hover {
   border: 1px solid var(--color-hairline-strong);
   box-shadow: var(--shadow-panel);
   backdrop-filter: blur(10px);
+  transition: left var(--duration-normal) var(--ease-out-quart),
+    bottom var(--duration-normal) var(--ease-out-quart);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .multiselect-bar {
+    transition: none;
+  }
 }
 
 .multiselect-summary {

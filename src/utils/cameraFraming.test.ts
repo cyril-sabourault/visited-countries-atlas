@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   computeDefaultFlatTransform,
   computeDefaultGlobeScale,
+  computeFlatCenterOnPoint,
   computeFlatFocusTransform,
+  computeFlatMinZoom,
+  computeFlatTranslateExtent,
+  computeFlatZoomAroundViewableCenter,
   computeGlobeFocusBaseScale,
   computeGlobeFocusForPoints,
   computeGlobePanelOffset,
   computeGlobeScaleForHeightChange,
   getAvailableScreenRect,
+  getViewableCenterInSvg,
   mapPointToScreenWithTransform,
 } from './cameraFraming';
 
@@ -347,5 +352,144 @@ describe('cameraFraming helpers', () => {
     expect(mobileFocus.scale).toBeGreaterThan(desktopFocus.scale * 4);
     expect(mobileFocus.rotation[0]).toBeCloseTo(-2.2, 1);
     expect(mobileFocus.rotation[1]).toBeCloseTo(-46.6, 1);
+  });
+
+  it('fits reset view, zoom-around-center, double-click centering, and pan extents to the viewable map', () => {
+    const MAP_WIDTH = 1200;
+    const MAP_HEIGHT = 640;
+    const poleSpan = { minY: 40, maxY: 600 };
+    const desktop = { width: 1440, height: 900 };
+    const rightPanelViewable = {
+      left: 0,
+      top: 0,
+      right: 1010,
+      bottom: 900,
+      width: 1010,
+      height: 900,
+    };
+
+    // 1. Flat 2D reset fits horizontally inside the narrowed viewable map and centers at x = 505
+    const resetFull = computeDefaultFlatTransform(MAP_WIDTH, MAP_HEIGHT, desktop, poleSpan);
+    const resetViewable = computeDefaultFlatTransform(
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      desktop,
+      poleSpan,
+      40,
+      0.86,
+      rightPanelViewable,
+    );
+    expect(resetViewable.k).toBeLessThan(resetFull.k);
+    const resetCenterScreen = mapPointToScreenWithTransform(
+      MAP_WIDTH * 0.51,
+      (poleSpan.minY + poleSpan.maxY) / 2,
+      resetViewable,
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      desktop,
+    );
+    expect(resetCenterScreen.x).toBeCloseTo(505, 1);
+    expect(resetCenterScreen.y).toBeCloseTo(450, 1);
+
+    // 2. 3D Globe reset shrinks diameter to fit inside a narrow viewable strip (e.g., both drawers open)
+    const middleStripViewable = {
+      left: 410,
+      top: 0,
+      right: 1010,
+      bottom: 900,
+      width: 600,
+      height: 900,
+    };
+    const globeFull = computeDefaultGlobeScale(MAP_WIDTH, MAP_HEIGHT, desktop, 150, 7600);
+    const globeMiddle = computeDefaultGlobeScale(
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      desktop,
+      150,
+      7600,
+      0.84,
+      middleStripViewable,
+    );
+    const desktopFit = Math.min(desktop.width / MAP_WIDTH, desktop.height / MAP_HEIGHT);
+    expect(globeMiddle).toBeLessThan(globeFull);
+    expect(2 * globeMiddle * desktopFit).toBeLessThanOrEqual(middleStripViewable.width * 0.85);
+
+    // Mobile bottom-sheet reset fits globe vertically above the bottom sheet
+    const mobile = { width: 390, height: 844 };
+    const mobileViewable = { left: 0, top: 0, right: 390, bottom: 456, width: 390, height: 456 };
+    const mobileGlobeFull = computeDefaultGlobeScale(MAP_WIDTH, MAP_HEIGHT, mobile, 150, 7600);
+    const mobileGlobeViewable = computeDefaultGlobeScale(
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      mobile,
+      150,
+      7600,
+      0.84,
+      mobileViewable,
+    );
+    expect(mobileGlobeViewable).toBeLessThan(mobileGlobeFull * 0.6);
+
+    // 3. Zoom in/out keeps the map point at the viewable center anchored in place
+    const minK = computeFlatMinZoom(MAP_WIDTH, MAP_HEIGHT, desktop, rightPanelViewable);
+    expect(minK).toBeLessThan(1);
+    const startTransform = computeFlatCenterOnPoint({
+      mapX: 620,
+      mapY: 240,
+      currentScale: 3.0,
+      mapWidth: MAP_WIDTH,
+      mapHeight: MAP_HEIGHT,
+      viewport: desktop,
+      viewable: rightPanelViewable,
+    });
+    const beforeScreen = mapPointToScreenWithTransform(
+      620,
+      240,
+      startTransform,
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      desktop,
+    );
+    expect(beforeScreen.x).toBeCloseTo(505, 1);
+
+    const zoomedIn = computeFlatZoomAroundViewableCenter({
+      current: startTransform,
+      factor: 1.55,
+      mapWidth: MAP_WIDTH,
+      mapHeight: MAP_HEIGHT,
+      viewport: desktop,
+      viewable: rightPanelViewable,
+      minScale: minK,
+      maxScale: 40,
+    });
+    const afterZoomScreen = mapPointToScreenWithTransform(
+      620,
+      240,
+      zoomedIn,
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      desktop,
+    );
+    expect(afterZoomScreen.x).toBeCloseTo(505, 1);
+    expect(afterZoomScreen.y).toBeCloseTo(450, 1);
+
+    // 4. Double-click centering places target point at viewable center (not full viewport center)
+    const viewableSvgCenter = getViewableCenterInSvg(
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      desktop,
+      rightPanelViewable,
+    );
+    expect(viewableSvgCenter.x).toBeLessThan(MAP_WIDTH / 2 - 150);
+
+    // 5. Translate extent expands on the right side when a right panel covers the edge
+    const fullExtent = computeFlatTranslateExtent(MAP_WIDTH, MAP_HEIGHT, desktop);
+    const panelExtent = computeFlatTranslateExtent(
+      MAP_WIDTH,
+      MAP_HEIGHT,
+      desktop,
+      rightPanelViewable,
+    );
+    expect(panelExtent[0][0]).toBeCloseTo(fullExtent[0][0], 1);
+    expect(panelExtent[1][0]).toBeGreaterThan(fullExtent[1][0] + 300);
   });
 });

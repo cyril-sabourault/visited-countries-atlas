@@ -18,10 +18,15 @@ import {
   type ProjectedCountry,
 } from '../map/worldData';
 import { useAtlas } from '../state/AtlasContext';
+import { useDockedMapPanels } from '../state/MapPanelsContext';
 import {
   computeDefaultFlatTransform,
   computeDefaultGlobeScale,
+  computeFlatCenterOnPoint,
   computeFlatFocusTransform,
+  computeFlatMinZoom,
+  computeFlatTranslateExtent,
+  computeFlatZoomAroundViewableCenter,
   computeGlobeFocusBaseScale,
   computeGlobeFocusForPoints,
   computeGlobePanelOffset,
@@ -30,7 +35,8 @@ import {
   type MapBox,
 } from '../utils/cameraFraming';
 import type { AnchorBounds } from '../utils/popoverPosition';
-import { useIsSmallViewport } from '../utils/viewport';
+import { computeViewableMapRect } from '../utils/viewableMap';
+import { useIsSmallViewport, useViewportSize } from '../utils/viewport';
 
 export interface WorldMapHandle {
   zoomIn: () => void;
@@ -50,7 +56,7 @@ const RESET_ANIMATION_MS = 850;
 const MAX_FLAT_ZOOM = 40;
 const MAX_FLAT_FOCUS_ZOOM = 18;
 const DEFAULT_GLOBE_ROTATION: [number, number] = [-12, -24];
-const MIN_GLOBE_SCALE = 220;
+const MIN_GLOBE_SCALE = 150;
 const MAX_GLOBE_SCALE = 7600;
 
 function getWindowViewport(fallbackWidth: number, fallbackHeight: number) {
@@ -97,7 +103,29 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
 
   const isGlobe = preferences.mapProjection === 'globe';
   const isSmallViewport = useIsSmallViewport();
+  const viewportSize = useViewportSize();
+  const dockedPanels = useDockedMapPanels();
+  const dockedPanelsRef = useRef(dockedPanels);
+  dockedPanelsRef.current = dockedPanels;
+
+  const viewableMap = useMemo(
+    () => computeViewableMapRect(viewportSize, dockedPanels),
+    [dockedPanels, viewportSize],
+  );
+  const viewableMapRef = useRef(viewableMap);
+  viewableMapRef.current = viewableMap;
+
   const effectivePanelMode = isSmallViewport ? 'side-panel' : preferences.panelMode;
+
+  const getLiveViewportAndViewable = useCallback(() => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    const viewport =
+      rect && rect.width > 0 && rect.height > 0
+        ? { width: rect.width, height: rect.height }
+        : getWindowViewport(worldMap.width, worldMap.height);
+    const viewable = computeViewableMapRect(viewport, dockedPanelsRef.current);
+    return { viewport, viewable };
+  }, [worldMap.height, worldMap.width]);
 
   const poleVerticalSpan = useMemo(() => {
     const north = worldMap.projectPoint(0, 89.9);
@@ -112,34 +140,30 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   }, [worldMap]);
 
   const computeInitialFlatTransform = useCallback(() => {
-    const rect = svgRef.current?.getBoundingClientRect();
-    const viewport =
-      rect && rect.width > 0 && rect.height > 0
-        ? { width: rect.width, height: rect.height }
-        : getWindowViewport(worldMap.width, worldMap.height);
+    const { viewport, viewable } = getLiveViewportAndViewable();
     return computeDefaultFlatTransform(
       worldMap.width,
       worldMap.height,
       viewport,
       poleVerticalSpan,
       MAX_FLAT_ZOOM,
+      0.86,
+      viewable,
     );
-  }, [poleVerticalSpan, worldMap.height, worldMap.width]);
+  }, [getLiveViewportAndViewable, poleVerticalSpan, worldMap.height, worldMap.width]);
 
   const computeInitialGlobeScale = useCallback(() => {
-    const rect = svgRef.current?.getBoundingClientRect();
-    const viewport =
-      rect && rect.width > 0 && rect.height > 0
-        ? { width: rect.width, height: rect.height }
-        : getWindowViewport(worldMap.width, worldMap.height);
+    const { viewport, viewable } = getLiveViewportAndViewable();
     return computeDefaultGlobeScale(
       worldMap.width,
       worldMap.height,
       viewport,
       MIN_GLOBE_SCALE,
       MAX_GLOBE_SCALE,
+      0.84,
+      viewable,
     );
-  }, [worldMap.height, worldMap.width]);
+  }, [getLiveViewportAndViewable, worldMap.height, worldMap.width]);
 
   const initialFlatTransformRef = useRef<ZoomTransform | null>(null);
   if (initialFlatTransformRef.current === null) {
@@ -683,6 +707,17 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     };
   }, [cancelLongPress, cancelTransformAnimation, isGlobe, worldMap.height, worldMap.width]);
 
+  // Keep Flat 2D pan bounds (translateExtent) and minimum zoom (scaleExtent) synced to the viewable map
+  useEffect(() => {
+    const behavior = zoomBehaviorRef.current;
+    if (!behavior || isGlobe) return;
+    const { viewport, viewable } = getLiveViewportAndViewable();
+    const minScale = computeFlatMinZoom(worldMap.width, worldMap.height, viewport, viewable);
+    const extent = computeFlatTranslateExtent(worldMap.width, worldMap.height, viewport, viewable);
+    behavior.scaleExtent([minScale, MAX_FLAT_ZOOM]);
+    behavior.translateExtent(extent);
+  }, [getLiveViewportAndViewable, isGlobe, viewableMap, viewportSize, worldMap.height, worldMap.width]);
+
   // 3D Globe mode: wheel zoom + drag-to-spin listeners
   useEffect(() => {
     const svgEl = svgRef.current;
@@ -1008,13 +1043,18 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           animateGlobeTo(globeRotationRef.current, nextScale);
           return;
         }
-        const t = transformRef.current;
-        const nextK = Math.min(MAX_FLAT_ZOOM, t.k * 1.55);
-        const cx = worldMap.width / 2;
-        const cy = worldMap.height / 2;
-        const next = zoomIdentity
-          .translate(cx - ((cx - t.x) / t.k) * nextK, cy - ((cy - t.y) / t.k) * nextK)
-          .scale(nextK);
+        const { viewport, viewable } = getLiveViewportAndViewable();
+        const minScale = computeFlatMinZoom(worldMap.width, worldMap.height, viewport, viewable);
+        const next = computeFlatZoomAroundViewableCenter({
+          current: transformRef.current,
+          factor: 1.55,
+          mapWidth: worldMap.width,
+          mapHeight: worldMap.height,
+          viewport,
+          viewable,
+          minScale,
+          maxScale: MAX_FLAT_ZOOM,
+        });
         applyTransform(next, true);
       },
       zoomOut: () => {
@@ -1023,17 +1063,18 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           animateGlobeTo(globeRotationRef.current, nextScale);
           return;
         }
-        const t = transformRef.current;
-        const nextK = Math.max(1, t.k / 1.55);
-        if (nextK <= 1.02) {
-          applyTransform(zoomIdentity, true);
-          return;
-        }
-        const cx = worldMap.width / 2;
-        const cy = worldMap.height / 2;
-        const next = zoomIdentity
-          .translate(cx - ((cx - t.x) / t.k) * nextK, cy - ((cy - t.y) / t.k) * nextK)
-          .scale(nextK);
+        const { viewport, viewable } = getLiveViewportAndViewable();
+        const minScale = computeFlatMinZoom(worldMap.width, worldMap.height, viewport, viewable);
+        const next = computeFlatZoomAroundViewableCenter({
+          current: transformRef.current,
+          factor: 1 / 1.55,
+          mapWidth: worldMap.width,
+          mapHeight: worldMap.height,
+          viewport,
+          viewable,
+          minScale,
+          maxScale: MAX_FLAT_ZOOM,
+        });
         applyTransform(next, true);
       },
       resetView: () => {
@@ -1049,6 +1090,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       applyTransform,
       computeInitialFlatTransform,
       computeInitialGlobeScale,
+      getLiveViewportAndViewable,
       isGlobe,
       worldMap.height,
       worldMap.width,
@@ -1259,6 +1301,12 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     }
 
     const cur = transformRef.current;
+    const { viewable } = getLiveViewportAndViewable();
+    const nextMinScale = computeFlatMinZoom(worldMap.width, worldMap.height, viewport, viewable);
+    if (cur.k < nextMinScale - 0.01) {
+      applyTransform(computeInitialFlatTransform(), true, 680);
+      return;
+    }
     const shifted = zoomIdentity
       .translate(cur.x + deltaSvgX, cur.y + deltaSvgY)
       .scale(cur.k);
@@ -1266,6 +1314,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   }, [
     activeMobileBottomOccupied,
     applyTransform,
+    computeInitialFlatTransform,
+    getLiveViewportAndViewable,
     isGlobe,
     isLeftDrawerOpen,
     isSidePanelVisible,
@@ -1394,12 +1444,27 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     e.stopPropagation();
     cancelLongPress();
 
+    const { viewport, viewable } = getLiveViewportAndViewable();
+
     if (isGlobe) {
       const [lon, lat] = country.geoCentroid;
-      const targetScale = Math.max(
-        globeScaleRef.current,
-        country.area < 250 ? 480 : 340,
+      const viewableBase = computeDefaultGlobeScale(
+        worldMap.width,
+        worldMap.height,
+        viewport,
+        MIN_GLOBE_SCALE,
+        MAX_GLOBE_SCALE,
+        0.84,
+        viewable,
       );
+      const minDoubleClickScale = Math.min(
+        MAX_GLOBE_SCALE,
+        Math.max(
+          country.area < 250 ? 480 : 340,
+          viewableBase * (country.area < 250 ? 1.85 : 1.35),
+        ),
+      );
+      const targetScale = Math.max(globeScaleRef.current, minDoubleClickScale);
       animateGlobeTo([normalizeLongitude(-lon), clampLatitude(-lat)], targetScale);
       return;
     }
@@ -1413,12 +1478,19 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     const centerX = (x0 + x1) / 2;
     const centerY = (y0 + y1) / 2;
 
-    // Keep current zoom if already zoomed in; otherwise zoom gently to at least 2.0x so
-    // even edge countries (e.g., Japan, New Zealand, Chile) can center cleanly inside bounds.
-    const nextK = Math.min(MAX_FLAT_ZOOM, Math.max(transformRef.current.k, 2.0));
-    const next = zoomIdentity
-      .translate(worldMap.width / 2 - centerX * nextK, worldMap.height / 2 - centerY * nextK)
-      .scale(nextK);
+    // Keep current zoom if already zoomed in; otherwise zoom gently to at least 2.0x and
+    // center cleanly inside the viewable map.
+    const next = computeFlatCenterOnPoint({
+      mapX: centerX,
+      mapY: centerY,
+      currentScale: transformRef.current.k,
+      minFocusScale: 2.0,
+      maxScale: MAX_FLAT_ZOOM,
+      mapWidth: worldMap.width,
+      mapHeight: worldMap.height,
+      viewport,
+      viewable,
+    });
     applyTransform(next, true);
   };
 
@@ -1435,8 +1507,15 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     setHoveredCode(country.code);
     const pillOffsetX = 14;
     const pillOffsetY = -36;
-    const clampedX = Math.min(window.innerWidth - 210, Math.max(12, e.clientX + pillOffsetX));
-    const clampedY = Math.max(12, e.clientY + pillOffsetY);
+    const viewable = viewableMapRef.current;
+    const pillWidthEstimate = 200;
+    const pillHeightEstimate = 36;
+    const minX = viewable.left + 12;
+    const maxX = Math.max(minX, viewable.right - pillWidthEstimate - 12);
+    const minY = Math.max(12, viewable.top + 12);
+    const maxY = Math.max(minY, viewable.bottom - pillHeightEstimate - 12);
+    const clampedX = Math.min(maxX, Math.max(minX, e.clientX + pillOffsetX));
+    const clampedY = Math.min(maxY, Math.max(minY, e.clientY + pillOffsetY));
     setHoverPill({ country, x: clampedX, y: clampedY });
   };
 
@@ -1696,7 +1775,20 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       </svg>
 
       {mapPickMode && (
-        <div className="map-pick-banner" role="status" aria-live="polite">
+        <div
+          className="map-pick-banner"
+          role="status"
+          aria-live="polite"
+          style={
+            viewableMap.width >= 200 &&
+            (viewableMap.left > 0 || viewableMap.right < viewportSize.width)
+              ? {
+                  left: `${Math.round((viewableMap.left + viewableMap.right) / 2)}px`,
+                  maxWidth: `${Math.round(viewableMap.width - 24)}px`,
+                }
+              : undefined
+          }
+        >
           {mapPickMode.type === 'destination'
             ? 'Click any country on the map to add or remove it from this trip'
             : `Click on the map to place "${mapPickMode.pendingName}"`}

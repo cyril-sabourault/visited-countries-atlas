@@ -1,4 +1,5 @@
 import { zoomIdentity, type ZoomTransform } from 'd3-zoom';
+import type { ViewableMapRect } from './viewableMap';
 
 export interface ViewportRect {
   width: number;
@@ -390,10 +391,119 @@ export function computeGlobePanelOffset(
   return { x: 0, y: 0 };
 }
 
+interface EffectiveViewableBox {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+  centerX: number;
+  centerY: number;
+  isHorizontallyConstrained: boolean;
+  isVerticallyConstrained: boolean;
+}
+
+function getEffectiveViewableBox(
+  viewport: ViewportRect,
+  viewable?: ViewableMapRect,
+): EffectiveViewableBox {
+  const safeW = viewport.width;
+  const safeH = viewport.height;
+
+  if (!viewable || viewable.width <= 0 || viewable.height <= 0) {
+    return {
+      left: 0,
+      top: 0,
+      right: safeW,
+      bottom: safeH,
+      width: safeW,
+      height: safeH,
+      centerX: safeW / 2,
+      centerY: safeH / 2,
+      isHorizontallyConstrained: false,
+      isVerticallyConstrained: false,
+    };
+  }
+
+  const isHorizontallyConstrained = viewable.width < safeW - 1;
+  const isVerticallyConstrained = viewable.bottom < safeH - 1 || viewable.top > 1;
+  const hasBottomPanel = viewable.bottom < safeH - 1;
+
+  const left = Math.max(0, Math.min(safeW, viewable.left));
+  const right = Math.max(left, Math.min(safeW, viewable.right));
+  const top = hasBottomPanel
+    ? Math.max(viewable.top, Math.min(60, Math.max(0, viewable.bottom - 100)))
+    : Math.max(0, Math.min(safeH, viewable.top));
+  const bottom = Math.max(top, Math.min(safeH, viewable.bottom));
+
+  const width = Math.max(80, right - left);
+  const height = Math.max(80, bottom - top);
+
+  return {
+    left,
+    top,
+    right,
+    bottom,
+    width,
+    height,
+    centerX: (left + right) / 2,
+    centerY: (top + bottom) / 2,
+    isHorizontallyConstrained,
+    isVerticallyConstrained,
+  };
+}
+
 /**
- * Computes the starting / reset Flat 2D zoom transform dynamically from the viewport
- * dimensions so the map fills most of the viewport height north-to-south pole
- * (`targetHeightFill`, default ~86%), even when narrow screens crop west-to-east.
+ * Converts the center of the viewable map (or full viewport if omitted) into SVG viewBox coordinates.
+ */
+export function getViewableCenterInSvg(
+  mapWidth: number,
+  mapHeight: number,
+  viewport: ViewportRect,
+  viewable?: ViewableMapRect,
+): { x: number; y: number } {
+  const safeW = viewport.width > 0 ? viewport.width : mapWidth;
+  const safeH = viewport.height > 0 ? viewport.height : mapHeight;
+  const fitScale = Math.min(safeW / mapWidth, safeH / mapHeight);
+  if (fitScale <= 0) return { x: mapWidth / 2, y: mapHeight / 2 };
+
+  const offsetX = (safeW - mapWidth * fitScale) / 2;
+  const offsetY = (safeH - mapHeight * fitScale) / 2;
+  const box = getEffectiveViewableBox({ width: safeW, height: safeH }, viewable);
+
+  return {
+    x: (box.centerX - offsetX) / fitScale,
+    y: (box.centerY - offsetY) / fitScale,
+  };
+}
+
+/**
+ * Returns the minimum Flat 2D zoom scale that allows the full world to fit inside the viewable map
+ * when horizontal panels narrow the screen, defaulting to 1 when unconstrained.
+ */
+export function computeFlatMinZoom(
+  mapWidth: number,
+  mapHeight: number,
+  viewport: ViewportRect,
+  viewable?: ViewableMapRect,
+): number {
+  const safeW = viewport.width > 0 ? viewport.width : mapWidth;
+  const safeH = viewport.height > 0 ? viewport.height : mapHeight;
+  const fitScale = Math.min(safeW / mapWidth, safeH / mapHeight);
+  if (fitScale <= 0) return 1;
+
+  const box = getEffectiveViewableBox({ width: safeW, height: safeH }, viewable);
+  if (!box.isHorizontallyConstrained) return 1;
+
+  const rawKForWidth = (box.width * 0.94) / (mapWidth * fitScale);
+  return Math.min(1, Math.max(0.3, rawKForWidth));
+}
+
+/**
+ * Computes the starting / reset Flat 2D zoom transform dynamically from the viewable map
+ * dimensions so the map fills most of the viewable height north-to-south pole
+ * (`targetHeightFill`, default ~86%) and fits horizontally inside any narrowed viewable strip.
  */
 export function computeDefaultFlatTransform(
   mapWidth: number,
@@ -402,10 +512,18 @@ export function computeDefaultFlatTransform(
   contentVerticalSpan?: { minY: number; maxY: number },
   maxScale = 40,
   targetHeightFill = 0.86,
+  viewable?: ViewableMapRect,
 ): ZoomTransform {
   const safeW = viewport.width > 0 ? viewport.width : mapWidth;
   const safeH = viewport.height > 0 ? viewport.height : mapHeight;
   const fitScale = Math.min(safeW / mapWidth, safeH / mapHeight);
+  const box = getEffectiveViewableBox({ width: safeW, height: safeH }, viewable);
+  const targetSvg = getViewableCenterInSvg(
+    mapWidth,
+    mapHeight,
+    { width: safeW, height: safeH },
+    viewable,
+  );
 
   const minY = contentVerticalSpan ? contentVerticalSpan.minY : 28;
   const maxY = contentVerticalSpan ? contentVerticalSpan.maxY : mapHeight - 28;
@@ -415,18 +533,133 @@ export function computeDefaultFlatTransform(
   const contentCenterX = mapWidth * 0.51;
 
   const renderedHeightAtK1 = contentHeight * fitScale;
-  const rawK = renderedHeightAtK1 > 0 ? (safeH * targetHeightFill) / renderedHeightAtK1 : 1;
-  const k = Math.max(1, Math.min(maxScale, rawK));
+  const rawKForHeight = renderedHeightAtK1 > 0 ? (box.height * targetHeightFill) / renderedHeightAtK1 : 1;
+
+  let k: number;
+  if (box.isHorizontallyConstrained && fitScale > 0) {
+    const rawKForWidth = (box.width * 0.94) / (mapWidth * fitScale);
+    const minAllowed = Math.min(1, Math.max(0.3, rawKForWidth));
+    k = Math.max(minAllowed, Math.min(maxScale, Math.min(rawKForHeight, rawKForWidth)));
+  } else {
+    k = Math.max(1, Math.min(maxScale, rawKForHeight));
+  }
 
   return zoomIdentity
-    .translate(mapWidth / 2 - contentCenterX * k, mapHeight / 2 - contentCenterY * k)
+    .translate(targetSvg.x - contentCenterX * k, targetSvg.y - contentCenterY * k)
     .scale(k);
 }
 
 /**
- * Computes the starting / reset 3D Globe scale dynamically from the viewport dimensions
- * so the globe diameter fills most of the viewport height north-to-south pole
- * (`targetHeightFill`, default ~84%), regardless of screen aspect ratio.
+ * Computes a Flat 2D zoom transform that zooms in or out around the center of the viewable map,
+ * smoothly recentering the map in the viewable rect when reaching minimum zoom.
+ */
+export function computeFlatZoomAroundViewableCenter(options: {
+  current: ZoomTransform;
+  factor: number;
+  mapWidth: number;
+  mapHeight: number;
+  viewport: ViewportRect;
+  viewable?: ViewableMapRect;
+  minScale: number;
+  maxScale: number;
+}): ZoomTransform {
+  const { current, factor, mapWidth, mapHeight, viewport, viewable, minScale, maxScale } = options;
+  const center = getViewableCenterInSvg(mapWidth, mapHeight, viewport, viewable);
+  const nextK = Math.max(minScale, Math.min(maxScale, current.k * factor));
+
+  if (factor < 1 && nextK <= minScale * 1.02) {
+    return zoomIdentity
+      .translate(center.x - (mapWidth / 2) * minScale, center.y - (mapHeight / 2) * minScale)
+      .scale(minScale);
+  }
+
+  return zoomIdentity
+    .translate(
+      center.x - ((center.x - current.x) / current.k) * nextK,
+      center.y - ((center.y - current.y) / current.k) * nextK,
+    )
+    .scale(nextK);
+}
+
+/**
+ * Computes a Flat 2D zoom transform centering a target map point inside the viewable map
+ * (used for double-click centering).
+ */
+export function computeFlatCenterOnPoint(options: {
+  mapX: number;
+  mapY: number;
+  currentScale: number;
+  minFocusScale?: number;
+  maxScale?: number;
+  mapWidth: number;
+  mapHeight: number;
+  viewport: ViewportRect;
+  viewable?: ViewableMapRect;
+}): ZoomTransform {
+  const {
+    mapX,
+    mapY,
+    currentScale,
+    minFocusScale = 2.0,
+    maxScale = 40,
+    mapWidth,
+    mapHeight,
+    viewport,
+    viewable,
+  } = options;
+  const center = getViewableCenterInSvg(mapWidth, mapHeight, viewport, viewable);
+  const nextK = Math.min(maxScale, Math.max(currentScale, minFocusScale));
+
+  return zoomIdentity
+    .translate(center.x - mapX * nextK, center.y - mapY * nextK)
+    .scale(nextK);
+}
+
+/**
+ * Expands d3-zoom's `translateExtent` on any edge covered by docked panels so users can
+ * pan far-edge regions (e.g., Alaska, Japan, New Zealand, Antarctica) cleanly into the viewable map.
+ */
+export function computeFlatTranslateExtent(
+  mapWidth: number,
+  mapHeight: number,
+  viewport: ViewportRect,
+  viewable?: ViewableMapRect,
+): [[number, number], [number, number]] {
+  const baseMinX = -mapWidth * 0.45;
+  const baseMinY = -mapHeight * 0.35;
+  const baseMaxX = mapWidth * 1.45;
+  const baseMaxY = mapHeight * 1.35;
+
+  if (!viewable || viewport.width <= 0 || viewport.height <= 0) {
+    return [
+      [baseMinX, baseMinY],
+      [baseMaxX, baseMaxY],
+    ];
+  }
+
+  const fitScale = Math.min(viewport.width / mapWidth, viewport.height / mapHeight);
+  if (fitScale <= 0) {
+    return [
+      [baseMinX, baseMinY],
+      [baseMaxX, baseMaxY],
+    ];
+  }
+
+  const leftPadSvg = Math.max(0, viewable.left) / fitScale;
+  const rightPadSvg = Math.max(0, viewport.width - viewable.right) / fitScale;
+  const topPadSvg = Math.max(0, viewable.top) / fitScale;
+  const bottomPadSvg = Math.max(0, viewport.height - viewable.bottom) / fitScale;
+
+  return [
+    [baseMinX - leftPadSvg, baseMinY - topPadSvg],
+    [baseMaxX + rightPadSvg, baseMaxY + bottomPadSvg],
+  ];
+}
+
+/**
+ * Computes the starting / reset 3D Globe scale dynamically from the viewable map dimensions
+ * so the globe diameter fills most of the viewable area north-to-south (and fits horizontally
+ * when side panels or drawers narrow the viewable width).
  */
 export function computeDefaultGlobeScale(
   mapWidth: number,
@@ -435,14 +668,20 @@ export function computeDefaultGlobeScale(
   minScale: number,
   maxScale: number,
   targetHeightFill = 0.84,
+  viewable?: ViewableMapRect,
 ): number {
   const safeW = viewport.width > 0 ? viewport.width : mapWidth;
   const safeH = viewport.height > 0 ? viewport.height : mapHeight;
   const fitScale = Math.min(safeW / mapWidth, safeH / mapHeight);
   if (fitScale <= 0) return minScale;
 
+  const box = getEffectiveViewableBox({ width: safeW, height: safeH }, viewable);
+  const fitDiameter = box.isHorizontallyConstrained
+    ? Math.min(box.height * targetHeightFill, box.width * 0.84)
+    : box.height * targetHeightFill;
+
   // Rendered pole-to-pole diameter = 2 * globeScale * fitScale
-  const desiredScale = (safeH * targetHeightFill) / (2 * fitScale);
+  const desiredScale = fitDiameter / (2 * fitScale);
   return Math.max(minScale, Math.min(maxScale, desiredScale));
 }
 

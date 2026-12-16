@@ -9,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { useAtlas } from '../state/AtlasContext';
-import { useRegisterMapPanel } from '../state/MapPanelsContext';
+import { useRegisterMapPanel, useViewableMapRect } from '../state/MapPanelsContext';
 import { computePopoverPosition, type PopoverCoordinates } from '../utils/popoverPosition';
 import type { PanelDock } from '../utils/viewableMap';
 import { getViewportSize, useIsSmallViewport } from '../utils/viewport';
@@ -44,6 +44,7 @@ export function CountryPanelContainer() {
     closeCountryPanel,
   } = useAtlas();
   const isSmallViewport = useIsSmallViewport();
+  const viewableMapForPopover = useViewableMapRect('country-panel');
   const headingId = useId();
   const containerRef = useRef<HTMLElement | null>(null);
 
@@ -307,9 +308,10 @@ export function CountryPanelContainer() {
         popoverHeight,
         viewportWidth: window.innerWidth,
         viewportHeight: window.innerHeight,
+        bounds: viewableMapForPopover,
       }),
     );
-  }, [anchorBounds, isPopover, isVisible]);
+  }, [anchorBounds, isPopover, isVisible, viewableMapForPopover]);
 
   useLayoutEffect(() => {
     if (isPopover && !dragPosition) {

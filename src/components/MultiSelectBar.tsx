@@ -1,5 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo, type CSSProperties } from 'react';
 import { useAtlas } from '../state/AtlasContext';
+import { useViewableMapRect } from '../state/MapPanelsContext';
+import { useViewportSize } from '../utils/viewport';
 
 export function MultiSelectBar() {
   const {
@@ -23,6 +25,30 @@ export function MultiSelectBar() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [clearMultiSelect, multiSelectActive, panelOpen]);
 
+  const viewableMap = useViewableMapRect();
+  const viewport = useViewportSize();
+
+  const barStyle = useMemo<CSSProperties | undefined>(() => {
+    const isConstrainedX = viewableMap.left > 0 || viewableMap.right < viewport.width;
+    const isConstrainedY = viewableMap.bottom < viewport.height;
+    if (!isConstrainedX && !isConstrainedY) return undefined;
+
+    const style: CSSProperties = {};
+    if (isConstrainedX && viewableMap.width >= 260) {
+      const hudReserve = viewport.width <= 720 ? 64 : 76;
+      const barLeft = viewableMap.left + 16;
+      const barRight = viewableMap.right - hudReserve;
+      if (barRight - barLeft >= 200) {
+        style.left = `${Math.round((barLeft + barRight) / 2)}px`;
+        style.maxWidth = `${Math.min(760, Math.round(barRight - barLeft))}px`;
+      }
+    }
+    if (isConstrainedY) {
+      style.bottom = `${Math.max(22, Math.round(viewport.height - viewableMap.bottom + 14))}px`;
+    }
+    return Object.keys(style).length > 0 ? style : undefined;
+  }, [viewableMap, viewport.height, viewport.width]);
+
   if (!multiSelectActive || panelOpen || selectedCountries.length === 0) return null;
 
   const maxChips = 4;
@@ -30,7 +56,12 @@ export function MultiSelectBar() {
   const extraCount = selectedCountries.length - visibleChips.length;
 
   return (
-    <div className="multiselect-bar" role="region" aria-label="Multi-country trip selection">
+    <div
+      className="multiselect-bar"
+      role="region"
+      aria-label="Multi-country trip selection"
+      style={barStyle}
+    >
       <div className="multiselect-summary">
         <span className="multiselect-count">
           {selectedCountries.length}{' '}

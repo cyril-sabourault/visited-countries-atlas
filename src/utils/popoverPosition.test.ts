@@ -105,4 +105,30 @@ describe('utils/popoverPosition', () => {
     expect(pos.top + popH).toBeLessThanOrEqual(vh - 16);
     expect(overlaps({ ...pos, width: popW, height: popH }, tinyRightEdge)).toBe(false);
   });
+
+  it('keeps the popover inside viewable map bounds when a left drawer is open', () => {
+    const leftDrawerViewable = { left: 410, top: 0, right: vw, bottom: vh };
+    // Country sits near the middle-left of the viewable area; without bounds it could place left over the drawer
+    const countryNearDrawer: AnchorBounds = {
+      left: 520,
+      top: 300,
+      right: 600,
+      bottom: 400,
+      cx: 560,
+      cy: 350,
+    };
+
+    const pos = computePopoverPosition({
+      anchor: countryNearDrawer,
+      popoverWidth: popW,
+      popoverHeight: popH,
+      viewportWidth: vw,
+      viewportHeight: vh,
+      bounds: leftDrawerViewable,
+    });
+
+    expect(pos.placement).toBe('right');
+    expect(pos.left).toBeGreaterThanOrEqual(leftDrawerViewable.left + 16);
+    expect(overlaps({ ...pos, width: popW, height: popH }, countryNearDrawer)).toBe(false);
+  });
 });

@@ -1151,4 +1151,106 @@ describe('World Atlas Phase 1 E2E flows', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
     }
   });
+
+  it('uses the viewable map for reset view, HUD zoom, double-click centering, pick banner, multi-select bar, hover pill, and popover placement', async () => {
+    const user = userEvent.setup();
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+
+    const parseTransform = (attr: string | null) => {
+      const tm = attr?.match(/translate\(([^,]+),\s*([^)]+)\)/);
+      const sm = attr?.match(/scale\(([^)]+)\)/);
+      return {
+        tx: tm ? Number(tm[1]) : 0,
+        ty: tm ? Number(tm[2]) : 0,
+        k: sm ? Number(sm[1]) : 1,
+      };
+    };
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+
+      const repo = createLocalStorageRepository(createMemoryStorage());
+      repo.save({
+        schemaVersion: 1,
+        trips: [],
+        preferences: { panelMode: 'side-panel', showAntarctica: false, mapProjection: 'flat' },
+      });
+
+      const { container } = render(<App repository={repo} />);
+      const map = getProjectedWorldMap(false);
+      const group = container.querySelector('svg.map-svg > g')!;
+
+      // Open France in right Side Panel (occupies right 430px -> viewable width = 1010px, centerX = 505px)
+      await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+      await new Promise((r) => setTimeout(r, 980));
+
+      // 1. Reset world view fits and centers the world inside the 0..1010 viewable map
+      await user.click(screen.getByRole('button', { name: 'Reset world view' }));
+      await new Promise((r) => setTimeout(r, 920));
+      const resetT = parseTransform(group.getAttribute('transform'));
+      expect(resetT.k).toBeLessThan(1);
+      const worldCenterAfterReset = map.width * 0.51 * resetT.k + resetT.tx;
+      // Full SVG center is map.width / 2 (600); viewable center is shifted left (~421)
+      expect(worldCenterAfterReset).toBeLessThan(map.width / 2 - 120);
+
+      // 2. Zoom In (+) keeps the viewable map center fixed (does not drift toward the hidden right panel)
+      await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+      await new Promise((r) => setTimeout(r, 560));
+      const zoomedT = parseTransform(group.getAttribute('transform'));
+      expect(zoomedT.k).toBeGreaterThan(resetT.k * 1.4);
+      const worldCenterAfterZoom = map.width * 0.51 * zoomedT.k + zoomedT.tx;
+      expect(Math.abs(worldCenterAfterZoom - worldCenterAfterReset)).toBeLessThan(15);
+
+      // 3. Double-clicking Japan centers Japan inside the viewable map (left of the Side Panel)
+      const japanPath = container.querySelector('path[data-country-code="JPN"]')!;
+      await user.dblClick(japanPath);
+      await new Promise((r) => setTimeout(r, 560));
+      const dblT = parseTransform(group.getAttribute('transform'));
+      const jpn = map.byCode.get('JPN')!;
+      const jpnCenterX = (jpn.bounds[0][0] + jpn.bounds[1][0]) / 2;
+      const renderedJpnX = jpnCenterX * dblT.k + dblT.tx;
+      expect(renderedJpnX).toBeLessThan(map.width / 2 - 120);
+
+      // 4. Map pick banner centers horizontally inside the viewable map (left ~ 505px, not 50% / 720px)
+      const japanDialog = screen.getByRole('dialog', { name: 'Japan' });
+      await user.click(within(japanDialog).getByRole('button', { name: '+ Add destination' }));
+      const pickBanner = container.querySelector('.map-pick-banner') as HTMLElement;
+      expect(pickBanner).not.toBeNull();
+      expect(parseInt(pickBanner.style.left, 10)).toBe(505);
+
+      // 5. Hover pill near the right Side Panel clamps inside the viewable map (< 1010 - 200)
+      fireEvent(
+        japanPath,
+        new MouseEvent('pointermove', { bubbles: true, clientX: 980, clientY: 400 }),
+      );
+      const hoverPill = container.querySelector('.map-hover-pill') as HTMLElement;
+      expect(hoverPill).not.toBeNull();
+      expect(parseInt(hoverPill.style.left, 10)).toBeLessThanOrEqual(798);
+
+      // Close Side Panel, open All Trips on the left (x = 20..410 -> viewable x = 410..1440)
+      await user.click(within(japanDialog).getByRole('button', { name: /Close/i }));
+      await user.click(screen.getByRole('button', { name: 'All Trips' }));
+
+      // 6. Multi-select bar centers inside the viewable map right of the left drawer (left > 720px)
+      fireEvent.click(container.querySelector('path[data-country-code="ESP"]')!, { metaKey: true });
+      const multiBar = screen.getByRole('region', { name: 'Multi-country trip selection' });
+      expect(parseInt(multiBar.style.left, 10)).toBeGreaterThan(800);
+      await user.click(within(multiBar).getByRole('button', { name: 'Clear' }));
+
+      // 7. Anchored Popover stays clear of the open left drawer (left >= 410 + 16 = 426px)
+      await user.click(screen.getByRole('button', { name: 'Settings' }));
+      await user.click(
+        within(screen.getByRole('dialog', { name: 'Settings' })).getByLabelText(/Anchored Popover/i),
+      );
+      await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+      const popover = container.querySelector('.panel-popover') as HTMLElement;
+      expect(popover).not.toBeNull();
+      expect(parseInt(popover.style.left, 10)).toBeGreaterThanOrEqual(426);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  }, 15000);
 });

@@ -32,7 +32,18 @@ const NOOP_ACTIONS: MapPanelsActions = {
 const EMPTY_PANELS: MapPanelOverlay[] = [];
 
 const MapPanelsStateContext = createContext<readonly MapPanelOverlay[]>(EMPTY_PANELS);
+const DockedMapPanelsContext = createContext<readonly MapPanelOverlay[]>(EMPTY_PANELS);
 const MapPanelsActionsContext = createContext<MapPanelsActions>(NOOP_ACTIONS);
+
+function panelsListEqual(a: readonly MapPanelOverlay[], b: readonly MapPanelOverlay[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i].id !== b[i].id || a[i].dock !== b[i].dock || !rectsEqual(a[i].rect, b[i].rect)) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function rectsEqual(a: ScreenRect, b: ScreenRect): boolean {
   return (
@@ -92,28 +103,42 @@ export function getLeftDrawerFallbackRect(): ScreenRect {
 }
 
 export function MapPanelsProvider({ children }: { children: ReactNode }) {
-  const [panels, setPanels] = useState<MapPanelOverlay[]>([]);
+  const [state, setState] = useState<{
+    all: MapPanelOverlay[];
+    docked: MapPanelOverlay[];
+  }>({ all: EMPTY_PANELS, docked: EMPTY_PANELS });
 
   const registerPanel = useCallback((overlay: MapPanelOverlay) => {
-    setPanels((prev) => {
-      const idx = prev.findIndex((item) => item.id === overlay.id);
+    setState((prev) => {
+      const idx = prev.all.findIndex((item) => item.id === overlay.id);
+      let nextAll: MapPanelOverlay[];
       if (idx >= 0) {
-        const existing = prev[idx];
+        const existing = prev.all[idx];
         if (existing.dock === overlay.dock && rectsEqual(existing.rect, overlay.rect)) {
           return prev;
         }
-        const next = prev.slice();
-        next[idx] = overlay;
-        return next;
+        nextAll = prev.all.slice();
+        nextAll[idx] = overlay;
+      } else {
+        nextAll = [...prev.all, overlay];
       }
-      return [...prev, overlay];
+      const candidateDocked = nextAll.filter((item) => item.dock !== 'floating');
+      const nextDocked = panelsListEqual(prev.docked, candidateDocked)
+        ? prev.docked
+        : candidateDocked;
+      return { all: nextAll, docked: nextDocked };
     });
   }, []);
 
   const unregisterPanel = useCallback((id: string) => {
-    setPanels((prev) => {
-      if (!prev.some((item) => item.id === id)) return prev;
-      return prev.filter((item) => item.id !== id);
+    setState((prev) => {
+      if (!prev.all.some((item) => item.id === id)) return prev;
+      const nextAll = prev.all.filter((item) => item.id !== id);
+      const candidateDocked = nextAll.filter((item) => item.dock !== 'floating');
+      const nextDocked = panelsListEqual(prev.docked, candidateDocked)
+        ? prev.docked
+        : candidateDocked;
+      return { all: nextAll, docked: nextDocked };
     });
   }, []);
 
@@ -124,7 +149,9 @@ export function MapPanelsProvider({ children }: { children: ReactNode }) {
 
   return (
     <MapPanelsActionsContext.Provider value={actions}>
-      <MapPanelsStateContext.Provider value={panels}>{children}</MapPanelsStateContext.Provider>
+      <DockedMapPanelsContext.Provider value={state.docked}>
+        <MapPanelsStateContext.Provider value={state.all}>{children}</MapPanelsStateContext.Provider>
+      </DockedMapPanelsContext.Provider>
     </MapPanelsActionsContext.Provider>
   );
 }
@@ -133,10 +160,19 @@ export function useMapPanels(): readonly MapPanelOverlay[] {
   return useContext(MapPanelsStateContext);
 }
 
-export function useViewableMapRect(): ViewableMapRect {
+export function useDockedMapPanels(): readonly MapPanelOverlay[] {
+  return useContext(DockedMapPanelsContext);
+}
+
+export function useViewableMapRect(excludePanelId?: string): ViewableMapRect {
   const viewport = useViewportSize();
-  const panels = useMapPanels();
-  return useMemo(() => computeViewableMapRect(viewport, panels), [panels, viewport]);
+  const dockedPanels = useDockedMapPanels();
+  return useMemo(() => {
+    const relevant = excludePanelId
+      ? dockedPanels.filter((panel) => panel.id !== excludePanelId)
+      : dockedPanels;
+    return computeViewableMapRect(viewport, relevant);
+  }, [dockedPanels, excludePanelId, viewport]);
 }
 
 export interface RegisterMapPanelOptions {

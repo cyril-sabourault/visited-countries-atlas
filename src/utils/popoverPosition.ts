@@ -7,12 +7,21 @@ export interface AnchorBounds {
   cy: number;
 }
 
+export interface PopoverBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
 export interface PopoverLayoutInput {
   anchor: AnchorBounds | null;
   popoverWidth: number;
   popoverHeight: number;
   viewportWidth: number;
   viewportHeight: number;
+  /** Optional unobstructed viewable map bounds (e.g. excluding open left/right drawers). */
+  bounds?: PopoverBounds;
   margin?: number;
   topSafe?: number;
   gap?: number;
@@ -55,29 +64,42 @@ export function computePopoverPosition({
   popoverHeight,
   viewportWidth,
   viewportHeight,
+  bounds,
   margin = 16,
   topSafe = 72,
   gap = 18,
 }: PopoverLayoutInput): PopoverCoordinates {
-  const minX = margin;
-  const maxX = Math.max(margin, viewportWidth - popoverWidth - margin);
-  const minY = topSafe;
-  const maxY = Math.max(topSafe, viewportHeight - popoverHeight - margin);
+  const boundLeft = bounds ? clamp(bounds.left, 0, viewportWidth) : 0;
+  const boundRight = bounds ? clamp(bounds.right, boundLeft, viewportWidth) : viewportWidth;
+  const boundTop = bounds ? clamp(bounds.top, 0, viewportHeight) : 0;
+  const boundBottom = bounds ? clamp(bounds.bottom, boundTop, viewportHeight) : viewportHeight;
+
+  // Only constrain to viewable bounds if the strip is wide enough to hold the popover;
+  // otherwise gracefully fall back to the full viewport so the popover stays readable.
+  const useHorizontalBounds = boundRight - boundLeft >= popoverWidth + margin * 2;
+  const effLeft = useHorizontalBounds ? boundLeft : 0;
+  const effRight = useHorizontalBounds ? boundRight : viewportWidth;
+
+  const minX = effLeft + margin;
+  const maxX = Math.max(minX, effRight - popoverWidth - margin);
+  const minY = Math.max(topSafe, boundTop + margin);
+  const maxY = Math.max(minY, boundBottom - popoverHeight - margin);
+  const boundsCenterX = (effLeft + effRight) / 2;
 
   if (!anchor) {
     return {
-      left: Math.round(clamp((viewportWidth - popoverWidth) / 2, minX, maxX)),
-      top: Math.round(clamp(topSafe + 12, minY, maxY)),
+      left: Math.round(clamp(effLeft + (effRight - effLeft - popoverWidth) / 2, minX, maxX)),
+      top: Math.round(clamp(minY + 12, minY, maxY)),
       placement: 'right',
     };
   }
 
-  // Clamp anchor to visible viewport for placement math when zoomed in
+  // Clamp anchor to visible viewable bounds for placement math when zoomed in
   const visibleAnchor = {
-    left: clamp(anchor.left, 0, viewportWidth),
-    right: clamp(anchor.right, 0, viewportWidth),
-    top: clamp(anchor.top, 0, viewportHeight),
-    bottom: clamp(anchor.bottom, 0, viewportHeight),
+    left: clamp(anchor.left, effLeft, effRight),
+    right: clamp(anchor.right, effLeft, effRight),
+    top: clamp(anchor.top, boundTop, boundBottom),
+    bottom: clamp(anchor.bottom, boundTop, boundBottom),
   };
 
   const centeredY = clamp(anchor.cy - popoverHeight * 0.35, minY, maxY);
@@ -87,33 +109,33 @@ export function computePopoverPosition({
     placement: 'right',
     left: anchor.right + gap,
     top: centeredY,
-    fitsCleanly: anchor.right + gap + popoverWidth <= viewportWidth - margin,
+    fitsCleanly: anchor.right + gap + popoverWidth <= effRight - margin,
   };
 
   const leftCandidate: Candidate = {
     placement: 'left',
     left: anchor.left - gap - popoverWidth,
     top: centeredY,
-    fitsCleanly: anchor.left - gap - popoverWidth >= margin,
+    fitsCleanly: anchor.left - gap - popoverWidth >= effLeft + margin,
   };
 
   const bottomCandidate: Candidate = {
     placement: 'bottom',
     left: centeredX,
     top: anchor.bottom + gap,
-    fitsCleanly: anchor.bottom + gap + popoverHeight <= viewportHeight - margin,
+    fitsCleanly: anchor.bottom + gap + popoverHeight <= boundBottom - margin,
   };
 
   const topCandidate: Candidate = {
     placement: 'top',
     left: centeredX,
     top: anchor.top - gap - popoverHeight,
-    fitsCleanly: anchor.top - gap - popoverHeight >= topSafe,
+    fitsCleanly: anchor.top - gap - popoverHeight >= minY,
   };
 
-  // Prefer opposite side of the viewport center so the popover sits in open ocean/space
+  // Prefer opposite side of the viewable map center so the popover sits in open ocean/space
   const ordered: Candidate[] =
-    anchor.cx < viewportWidth / 2
+    anchor.cx < boundsCenterX
       ? [rightCandidate, leftCandidate, bottomCandidate, topCandidate]
       : [leftCandidate, rightCandidate, bottomCandidate, topCandidate];
 
