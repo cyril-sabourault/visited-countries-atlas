@@ -15,6 +15,7 @@ import {
   computeGlobePanelOffset,
   computeGlobeScaleForHeightChange,
   computeGlobeZoomToCursorRotation,
+  computeStopoverMarkerMetrics,
   getAvailableScreenRect,
   getViewableCenterInSvg,
   mapPointToScreenWithTransform,
@@ -596,5 +597,39 @@ describe('cameraFraming helpers', () => {
     const fromBrazil = collectRelatedTripCountries(['BRA'], trips);
     expect(fromBrazil.countryCodes).toEqual(['BRA']);
     expect(fromBrazil.stopovers).toEqual([]);
+  });
+
+  it('scales stopover city labels and markers larger on small-width screens while preserving desktop sizing', () => {
+    const mapW = 1200;
+    const mapH = 640;
+
+    // Desktop (>= 1200x640, fitScale >= 1): unchanged SVG sizing
+    const desktopMetrics = computeStopoverMarkerMetrics(4, mapW, mapH, { width: 1280, height: 800 });
+    expect(desktopMetrics.labelFontSize).toBeCloseTo((11 + 2.4 * 2) / 4, 4);
+    expect(desktopMetrics.dotRadius).toBeCloseTo((4.2 + 0.5 * 2) / 4, 4);
+
+    // Small-width phone (390x844, fitScale = 0.325): SVG fontSize scales up to compensate for narrow fitScale
+    const mobileViewport = { width: 390, height: 844 };
+    const mobileFitScale = Math.min(mobileViewport.width / mapW, mobileViewport.height / mapH);
+    const mobileMetrics = computeStopoverMarkerMetrics(5.5, mapW, mapH, mobileViewport);
+    const renderedMobileFontPx = mobileMetrics.labelFontSize * 5.5 * mobileFitScale;
+    const renderedMobileDotPx = mobileMetrics.dotRadius * 5.5 * mobileFitScale;
+
+    expect(mobileMetrics.labelFontSize).toBeGreaterThan(desktopMetrics.labelFontSize * 2);
+    expect(renderedMobileFontPx).toBeGreaterThanOrEqual(14);
+    expect(renderedMobileFontPx).toBeLessThanOrEqual(22);
+    expect(renderedMobileDotPx).toBeGreaterThanOrEqual(4.5);
+
+    // Zooming in further on mobile continues to scale rendered CSS label size up smoothly
+    const mobileZoomedMetrics = computeStopoverMarkerMetrics(20, mapW, mapH, mobileViewport);
+    const renderedMobileZoomedPx = mobileZoomedMetrics.labelFontSize * 20 * mobileFitScale;
+    expect(renderedMobileZoomedPx).toBeGreaterThan(renderedMobileFontPx);
+    expect(renderedMobileZoomedPx).toBeLessThanOrEqual(22);
+
+    // Very narrow viewport (320x568) still maintains readable >= 11px CSS labels
+    const compactViewport = { width: 320, height: 568 };
+    const compactFitScale = Math.min(compactViewport.width / mapW, compactViewport.height / mapH);
+    const compactMetrics = computeStopoverMarkerMetrics(3, mapW, mapH, compactViewport);
+    expect(compactMetrics.labelFontSize * 3 * compactFitScale).toBeGreaterThanOrEqual(11);
   });
 });

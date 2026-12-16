@@ -850,3 +850,48 @@ export function collectRelatedTripCountries(
     stopovers,
   };
 }
+
+export interface StopoverMarkerMetrics {
+  dotRadius: number;
+  dotStroke: number;
+  labelFontSize: number;
+  labelOffsetX: number;
+  labelOffsetY: number;
+}
+
+/**
+ * Computes SVG viewBox-space dimensions for stopover city dots and labels so they
+ * stay crisp and readable across both desktop and narrow mobile viewports.
+ *
+ * Because the map `<svg>` scales its `viewBox` uniformly by `fitScale = min(vw/mapW, vh/mapH)`,
+ * small-width screens have `fitScale < 1` (e.g. ~0.325 on a 390px phone). Compensating for
+ * `fitScale < 1` prevents labels and markers from shrinking to tiny CSS pixel sizes while
+ * keeping desktop (`fitScale >= 1`) sizing unchanged.
+ */
+export function computeStopoverMarkerMetrics(
+  effectiveZoomK: number,
+  mapWidth: number,
+  mapHeight: number,
+  viewport: ViewportRect,
+): StopoverMarkerMetrics {
+  const safeZoomK = effectiveZoomK > 0 ? effectiveZoomK : 1;
+  const safeW = viewport.width > 0 ? viewport.width : mapWidth;
+  const safeH = viewport.height > 0 ? viewport.height : mapHeight;
+  const rawFitScale =
+    mapWidth > 0 && mapHeight > 0 ? Math.min(safeW / mapWidth, safeH / mapHeight) : 1;
+  const effectiveFitScale = rawFitScale > 0 ? Math.max(0.15, Math.min(1, rawFitScale)) : 1;
+
+  const invScale = 1 / (safeZoomK * effectiveFitScale);
+  const zoomSteps = Math.log2(Math.max(1, safeZoomK * Math.sqrt(effectiveFitScale)));
+
+  const screenDotRadius = Math.min(6.4, 4.2 + 0.5 * zoomSteps);
+  const screenLabelSize = Math.min(22, 11 + 2.4 * zoomSteps);
+
+  return {
+    dotRadius: screenDotRadius * invScale,
+    dotStroke: screenDotRadius * 0.36 * invScale,
+    labelFontSize: screenLabelSize * invScale,
+    labelOffsetX: (screenDotRadius + 3.8) * invScale,
+    labelOffsetY: screenLabelSize * 0.34 * invScale,
+  };
+}

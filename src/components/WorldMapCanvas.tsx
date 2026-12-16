@@ -35,6 +35,7 @@ import {
   computeGlobePanelOffset,
   computeGlobeScaleForHeightChange,
   computeGlobeZoomToCursorRotation,
+  computeStopoverMarkerMetrics,
   getAvailableScreenRect,
   type MapBox,
 } from '../utils/cameraFraming';
@@ -699,6 +700,19 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   // Sync popover anchor bounding box whenever selection, trips, view, or viewport settles.
   // Includes all countries and stopovers from every trip related to the selected country(ies).
   useEffect(() => {
+    // Guard with live camera refs as well as React state: when a focusRequest is handled inside
+    // useLayoutEffect (e.g. picking from Search or All Trips), React can flush this passive effect
+    // from the pre-animation commit before the animation state flags re-render.
+    const hasPendingCameraUpdate =
+      animationFrameRef.current !== null ||
+      (isGlobe
+        ? globeRotationRef.current[0] !== globeRotation[0] ||
+          globeRotationRef.current[1] !== globeRotation[1] ||
+          globeScaleRef.current !== globeScale
+        : transformRef.current.x !== transform.x ||
+          transformRef.current.y !== transform.y ||
+          transformRef.current.k !== transform.k);
+
     if (
       !panelOpen ||
       selectedCountries.length === 0 ||
@@ -706,7 +720,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       isWheelZooming ||
       isAnimatingGlobe ||
       isGlobeZoomAnimating ||
-      isAnimatingFlat
+      isAnimatingFlat ||
+      hasPendingCameraUpdate
     ) {
       return;
     }
@@ -719,6 +734,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     if (visibleAnchorCountries.length === 0) return;
 
     const sync = () => {
+      if (animationFrameRef.current !== null) return;
       const bounds = computeScreenBoundsForCountries(
         visibleAnchorCountries,
         undefined,
@@ -737,6 +753,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     globeScale,
     isAnimatingFlat,
     isAnimatingGlobe,
+    isGlobe,
     isGlobeZoomAnimating,
     isSpinning,
     isWheelZooming,
@@ -1775,15 +1792,8 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     });
   }, [activeMap, activeRoutes]);
 
-  const invK = 1 / effectiveZoomK;
-  const zoomSteps = Math.log2(Math.max(1, effectiveZoomK));
-  const screenDotRadius = Math.min(6.4, 4.2 + 0.5 * zoomSteps);
-  const screenLabelSize = Math.min(22, 11 + 2.4 * zoomSteps);
-  const dotRadius = screenDotRadius * invK;
-  const dotStroke = screenDotRadius * 0.36 * invK;
-  const labelFontSize = screenLabelSize * invK;
-  const labelOffsetX = (screenDotRadius + 3.8) * invK;
-  const labelOffsetY = screenLabelSize * 0.34 * invK;
+  const { dotRadius, dotStroke, labelFontSize, labelOffsetX, labelOffsetY } =
+    computeStopoverMarkerMetrics(effectiveZoomK, activeMap.width, activeMap.height, viewportSize);
 
   const isInteracting = isPanning || isSpinning;
 

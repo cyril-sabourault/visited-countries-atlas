@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useAtlas } from '../state/AtlasContext';
 
 function normalizeQuery(str: string): string {
@@ -7,6 +7,26 @@ function normalizeQuery(str: string): string {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+}
+
+function isApplePlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const uaDataPlatform = (navigator as Navigator & { userAgentData?: { platform?: string } })
+    .userAgentData?.platform;
+  const platform = uaDataPlatform ?? navigator.platform ?? navigator.userAgent ?? '';
+  return /mac|iphone|ipad|ipod/i.test(platform);
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return target.closest('[contenteditable="true"], [contenteditable=""]') !== null;
+}
+
+function hasOpenModalDialog(): boolean {
+  return typeof document !== 'undefined' && document.querySelector('dialog[open]') !== null;
 }
 
 interface CountrySearchProps {
@@ -19,12 +39,53 @@ export function CountrySearch({ onOpenChange }: CountrySearchProps = {}) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
 
+  const isApple = useMemo(() => isApplePlatform(), []);
+  const shortcutBadge = isApple ? '⌘K' : 'Ctrl K';
+  const shortcutTitle = isApple ? '⌘K or /' : 'Ctrl+K or /';
+  const ariaKeyShortcuts = isApple ? 'Meta+K Control+K /' : 'Control+K Meta+K /';
+
   useEffect(() => {
     onOpenChange?.(open);
   }, [onOpenChange, open]);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const openRef = useRef(open);
+  const restoreFocusTargetRef = useRef<'trigger' | HTMLElement | null>(null);
+  const shouldRestoreFocusRef = useRef(false);
+
+  openRef.current = open;
+
+  const openSearch = useCallback((viaTrigger: boolean) => {
+    if (openRef.current) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+      return;
+    }
+
+    const active = document.activeElement;
+    if (viaTrigger || active === triggerRef.current) {
+      restoreFocusTargetRef.current = 'trigger';
+    } else if (active instanceof HTMLElement && active !== document.body) {
+      restoreFocusTargetRef.current = active;
+    } else {
+      restoreFocusTargetRef.current = null;
+    }
+
+    setOpen(true);
+  }, []);
+
+  const closeSearch = useCallback(
+    (options?: { clearQuery?: boolean; restoreFocus?: boolean }) => {
+      shouldRestoreFocusRef.current = Boolean(options?.restoreFocus);
+      setOpen(false);
+      if (options?.clearQuery) {
+        setQuery('');
+      }
+    },
+    [],
+  );
 
   const results = useMemo(() => {
     const q = normalizeQuery(query);
@@ -57,32 +118,85 @@ export function CountrySearch({ onOpenChange }: CountrySearchProps = {}) {
   useEffect(() => {
     if (open) {
       inputRef.current?.focus();
+      inputRef.current?.select();
+      return;
+    }
+
+    if (shouldRestoreFocusRef.current) {
+      shouldRestoreFocusRef.current = false;
+      const target = restoreFocusTargetRef.current;
+      restoreFocusTargetRef.current = null;
+      if (target === 'trigger') {
+        triggerRef.current?.focus();
+      } else if (target && target.isConnected) {
+        target.focus();
+      }
     }
   }, [open]);
+
+  // Global keyboard shortcuts: Cmd/Ctrl+K (anywhere) and / (outside editable controls)
+  useEffect(() => {
+    const onGlobalKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (hasOpenModalDialog()) return;
+
+      const isModK =
+        (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k';
+      if (isModK) {
+        e.preventDefault();
+        openSearch(false);
+        return;
+      }
+
+      const isSlash =
+        e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !isEditableTarget(e.target);
+      if (isSlash) {
+        e.preventDefault();
+        openSearch(false);
+      }
+    };
+
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, [openSearch]);
+
+  // Capture-phase Escape handler while search is open so dismissing search doesn't close panels underneath
+  useEffect(() => {
+    if (!open) return;
+    const onEscape = (e: globalThis.KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229 || hasOpenModalDialog()) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeSearch({ restoreFocus: true });
+      }
+    };
+    window.addEventListener('keydown', onEscape, true);
+    return () => window.removeEventListener('keydown', onEscape, true);
+  }, [closeSearch, open]);
 
   // Close search popover on click outside
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
       if (shellRef.current && !shellRef.current.contains(e.target as Node)) {
-        setOpen(false);
+        closeSearch();
       }
     };
     window.addEventListener('pointerdown', onPointerDown);
     return () => window.removeEventListener('pointerdown', onPointerDown);
-  }, [open]);
+  }, [closeSearch, open]);
 
   const handlePick = (code: string) => {
     selectCountry(code, undefined, true);
-    setOpen(false);
-    setQuery('');
+    closeSearch({ clearQuery: true });
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (e.key === 'Escape') {
       e.preventDefault();
-      setOpen(false);
+      closeSearch({ restoreFocus: true });
       return;
     }
     if (e.key === 'ArrowDown') {
@@ -108,16 +222,21 @@ export function CountrySearch({ onOpenChange }: CountrySearchProps = {}) {
       {!open ? (
         <div className="hud-pill-group">
           <button
+            ref={triggerRef}
             type="button"
-            className="hud-btn hud-btn-icon"
+            className="hud-btn hud-search-trigger"
             aria-label="Search countries and territories"
-            title="Search countries and territories"
-            onClick={() => setOpen(true)}
+            aria-keyshortcuts={ariaKeyShortcuts}
+            title={`Search countries and territories (${shortcutTitle})`}
+            onClick={() => openSearch(true)}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
               <circle cx="11" cy="11" r="7" />
               <path d="M20 20l-3.5-3.5" strokeLinecap="round" />
             </svg>
+            <kbd className="search-kbd" aria-hidden="true">
+              {shortcutBadge}
+            </kbd>
           </button>
         </div>
       ) : (
@@ -157,10 +276,9 @@ export function CountrySearch({ onOpenChange }: CountrySearchProps = {}) {
               className="btn-icon"
               style={{ width: 28, height: 28 }}
               aria-label="Close search"
-              onClick={() => {
-                setOpen(false);
-                setQuery('');
-              }}
+              aria-keyshortcuts="Escape"
+              title="Close search (Esc)"
+              onClick={() => closeSearch({ clearQuery: true, restoreFocus: true })}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                 <path d="M18 6L6 18M6 6l12 12" strokeLinecap="round" />

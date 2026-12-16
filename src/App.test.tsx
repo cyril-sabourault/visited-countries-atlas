@@ -1280,7 +1280,34 @@ describe('World Atlas Phase 1 E2E flows', () => {
         screen.queryByRole('group', { name: /3D globe popover framing mode/i }),
       ).not.toBeInTheDocument();
 
-      // 1. Searching a distant country (Japan) immediately places the popover at its final settled spot
+      // 1. Searching a country already visible on the front hemisphere (France) must not let the
+      // pre-animation passive sync effect clobber the anticipated landing bounds before spin ends
+      await user.click(screen.getByRole('button', { name: 'Search countries and territories' }));
+      await user.type(screen.getByRole('searchbox', { name: /Search countries/i }), 'France');
+      await user.click(
+        within(screen.getByRole('list', { name: 'Matching countries' })).getByRole('button', {
+          name: /^France$/i,
+        }),
+      );
+
+      const francePopover = container.querySelector('.panel-popover') as HTMLElement;
+      expect(francePopover).not.toBeNull();
+      const franceInitialLeft = francePopover.style.left;
+      const franceInitialTop = francePopover.style.top;
+      const franceInitialPlacement = francePopover.getAttribute('data-placement');
+      expect(franceInitialLeft).toMatch(/^\d+px$/);
+
+      await new Promise((r) => setTimeout(r, 80));
+      expect(francePopover.style.left).toBe(franceInitialLeft);
+      expect(francePopover.style.top).toBe(franceInitialTop);
+      expect(francePopover.getAttribute('data-placement')).toBe(franceInitialPlacement);
+
+      await new Promise((r) => setTimeout(r, 950));
+      expect(francePopover.style.left).toBe(franceInitialLeft);
+      expect(francePopover.style.top).toBe(franceInitialTop);
+      expect(francePopover.getAttribute('data-placement')).toBe(franceInitialPlacement);
+
+      // 2. Searching a distant country (Japan) immediately places the popover at its final settled spot
       await user.click(screen.getByRole('button', { name: 'Search countries and territories' }));
       await user.type(screen.getByRole('searchbox', { name: /Search countries/i }), 'Japan');
       await user.click(
@@ -1293,13 +1320,20 @@ describe('World Atlas Phase 1 E2E flows', () => {
       expect(searchPopover).not.toBeNull();
       const searchInitialLeft = searchPopover.style.left;
       const searchInitialTop = searchPopover.style.top;
+      const searchInitialPlacement = searchPopover.getAttribute('data-placement');
       expect(searchInitialLeft).toMatch(/^\d+px$/);
 
-      await new Promise((r) => setTimeout(r, 980));
+      await new Promise((r) => setTimeout(r, 80));
       expect(searchPopover.style.left).toBe(searchInitialLeft);
       expect(searchPopover.style.top).toBe(searchInitialTop);
+      expect(searchPopover.getAttribute('data-placement')).toBe(searchInitialPlacement);
 
-      // 2. Clicking a visible country on the 3D globe also places the popover directly at its final spot
+      await new Promise((r) => setTimeout(r, 950));
+      expect(searchPopover.style.left).toBe(searchInitialLeft);
+      expect(searchPopover.style.top).toBe(searchInitialTop);
+      expect(searchPopover.getAttribute('data-placement')).toBe(searchInitialPlacement);
+
+      // 3. Clicking a visible country on the 3D globe also places the popover directly at its final spot
       const koreaPath = container.querySelector('path[data-country-code="KOR"]')!;
       await user.click(koreaPath);
       const clickPopover = container.querySelector('.panel-popover') as HTMLElement;
@@ -1469,4 +1503,70 @@ describe('World Atlas Phase 1 E2E flows', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
     }
   }, 15000);
+
+  it('scales stopover city labels bigger on small-width screens so they remain legible in CSS pixels', async () => {
+    const user = userEvent.setup();
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+
+    const parseScale = (attr: string | null): number => {
+      const m = attr?.match(/scale\(([^)]+)\)/);
+      return m ? Number(m[1]) : 1;
+    };
+
+    try {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+
+      const repo = createLocalStorageRepository(createMemoryStorage());
+      repo.save({
+        schemaVersion: 1,
+        trips: [
+          {
+            id: 'china-route',
+            countryCodes: ['CHN'],
+            notes: 'Shanghai to Guilin',
+            stopovers: [
+              { id: 's1', name: 'Shanghai', countryCode: 'CHN', lon: 121.4737, lat: 31.2304 },
+              { id: 's2', name: 'Guilin', countryCode: 'CHN', lon: 110.2902, lat: 25.2736 },
+            ],
+            createdAt: '2025-04-01T00:00:00Z',
+            updatedAt: '2025-04-01T00:00:00Z',
+          },
+        ],
+        preferences: { panelMode: 'side-panel', showAntarctica: false, mapProjection: 'flat' },
+      });
+
+      const { container } = render(<App repository={repo} />);
+      await user.click(container.querySelector('path[data-country-code="CHN"]')!);
+      await new Promise((r) => setTimeout(r, 980));
+
+      const getLabelSvgFontSize = () =>
+        Number(
+          container
+            .querySelector('[data-stopover-name="Shanghai"] .trip-route-label')!
+            .getAttribute('font-size'),
+        );
+
+      const desktopSvgFontSize = getLabelSvgFontSize();
+
+      // Resize to a narrow mobile viewport (390x844) -> SVG font-size scales up to compensate for fitScale
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+      fireEvent(window, new Event('resize'));
+
+      await waitFor(() => {
+        expect(getLabelSvgFontSize()).toBeGreaterThan(desktopSvgFontSize * 2);
+      });
+
+      const map = getProjectedWorldMap(false);
+      const mobileFitScale = Math.min(390 / map.width, 844 / map.height);
+      const mobileK = parseScale(container.querySelector('svg.map-svg > g')!.getAttribute('transform'));
+      const renderedCssPx = getLabelSvgFontSize() * mobileK * mobileFitScale;
+      expect(renderedCssPx).toBeGreaterThanOrEqual(12);
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  });
 });
