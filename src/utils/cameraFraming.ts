@@ -17,6 +17,8 @@ export interface MapBox {
 export interface PanelLayoutState {
   sidePanelOpen: boolean;
   leftDrawerOpen?: boolean;
+  /** Right-side Settings drawer open on desktop (>= 640px). */
+  rightDrawerOpen?: boolean;
   /** Live rendered height (+ bottom margin) of the mobile bottom-sheet panel in px. */
   mobileBottomOccupied?: number;
 }
@@ -27,6 +29,7 @@ export interface FlatFocusOptions {
   viewport: ViewportRect;
   sidePanelOpen: boolean;
   leftDrawerOpen?: boolean;
+  rightDrawerOpen?: boolean;
   mobileBottomOccupied?: number;
   targetBox: MapBox;
   /** Fraction of available viewport width/height the target box should fill (default 0.64). */
@@ -48,15 +51,41 @@ export interface AvailableScreenRect {
 
 const LEFT_DRAWER_MAX_WIDTH = 390;
 const LEFT_DRAWER_MARGIN_START = 20;
+const RIGHT_DRAWER_MAX_WIDTH = 390;
+const RIGHT_DRAWER_MARGIN_END = 20;
+const RIGHT_PANELS_GAP = 16;
 const SIDE_PANEL_MAX_WIDTH = 410;
 const SIDE_PANEL_MARGIN_END = 20;
 const SIDE_PANEL_GAP = 20;
 const SIDE_PANEL_BREAKPOINT = 640;
 
+function computeDesktopRightOccupied(
+  viewportWidth: number,
+  sidePanelOpen: boolean,
+  rightDrawerOpen: boolean,
+): number {
+  const settingsOccupied = rightDrawerOpen
+    ? Math.min(RIGHT_DRAWER_MAX_WIDTH, viewportWidth - 32) + RIGHT_DRAWER_MARGIN_END
+    : 0;
+  if (!sidePanelOpen) return settingsOccupied;
+
+  const sidePanelWidth = Math.min(SIDE_PANEL_MAX_WIDTH, viewportWidth - 32);
+  if (!rightDrawerOpen) {
+    return sidePanelWidth + SIDE_PANEL_MARGIN_END;
+  }
+
+  // When both Settings and Side Panel are open on desktop, Side Panel shifts left of Settings
+  const desiredRightEdge = settingsOccupied + RIGHT_PANELS_GAP;
+  const maxRightEdge = Math.max(SIDE_PANEL_MARGIN_END, viewportWidth - sidePanelWidth - 16);
+  const targetRightEdge = Math.min(desiredRightEdge, maxRightEdge);
+  return Math.min(viewportWidth, targetRightEdge + sidePanelWidth);
+}
+
 /**
  * Computes the available viewport rectangle in screen pixels (relative to the SVG element),
- * accounting for any open left drawer (All Trips / Settings), right Side Panel on desktop,
- * mobile bottom-sheet Side Panel below 640px, and top HUD clearance.
+ * accounting for any open left drawer (All Trips), right Settings drawer, right Side Panel
+ * on desktop (including when shifted beside Settings), mobile bottom-sheet Side Panel below
+ * 640px, and top HUD clearance.
  */
 export function getAvailableScreenRect(
   viewport: ViewportRect,
@@ -64,6 +93,7 @@ export function getAvailableScreenRect(
 ): AvailableScreenRect {
   const sidePanelOpen = typeof panels === 'boolean' ? panels : panels.sidePanelOpen;
   const leftDrawerOpen = typeof panels === 'boolean' ? false : Boolean(panels.leftDrawerOpen);
+  const rightDrawerOpen = typeof panels === 'boolean' ? false : Boolean(panels.rightDrawerOpen);
   const mobileBottomOccupied =
     typeof panels === 'boolean' ? 0 : Math.max(0, panels.mobileBottomOccupied ?? 0);
 
@@ -95,12 +125,15 @@ export function getAvailableScreenRect(
   const leftOccupied = leftDrawerOpen
     ? Math.min(LEFT_DRAWER_MAX_WIDTH, viewport.width - 32) + LEFT_DRAWER_MARGIN_START
     : 0;
-  const rightOccupied = sidePanelOpen
-    ? Math.min(SIDE_PANEL_MAX_WIDTH, viewport.width - 32) + SIDE_PANEL_MARGIN_END
-    : 0;
+  const hasRightPanel = sidePanelOpen || rightDrawerOpen;
+  const rightOccupied = computeDesktopRightOccupied(
+    viewport.width,
+    sidePanelOpen,
+    rightDrawerOpen,
+  );
 
   const left = leftDrawerOpen ? leftOccupied + SIDE_PANEL_GAP : 24;
-  const right = sidePanelOpen ? viewport.width - rightOccupied - SIDE_PANEL_GAP : viewport.width - 24;
+  const right = hasRightPanel ? viewport.width - rightOccupied - SIDE_PANEL_GAP : viewport.width - 24;
   const bottom = Math.max(top + 120, viewport.height - 28);
 
   const rawWidth = right - left;
@@ -134,6 +167,7 @@ export function computeFlatFocusTransform({
   viewport,
   sidePanelOpen,
   leftDrawerOpen = false,
+  rightDrawerOpen = false,
   mobileBottomOccupied = 0,
   targetBox,
   fillRatio = 0.64,
@@ -149,7 +183,7 @@ export function computeFlatFocusTransform({
 
   const avail = getAvailableScreenRect(
     { width: safeW, height: safeH },
-    { sidePanelOpen, leftDrawerOpen, mobileBottomOccupied },
+    { sidePanelOpen, leftDrawerOpen, rightDrawerOpen, mobileBottomOccupied },
   );
 
   // Convert available screen rectangle & its center into SVG viewBox coordinates
@@ -334,6 +368,7 @@ export function computeGlobeFocusForPoints(
 export interface GlobePanelState {
   sidePanelVisible: boolean;
   allTripsOpen?: boolean;
+  settingsOpen?: boolean;
   /** Live rendered height (+ bottom margin) of the mobile bottom-sheet panel in px. */
   mobileBottomOccupied?: number;
 }
@@ -341,8 +376,8 @@ export interface GlobePanelState {
 /**
  * Computes the SVG viewBox translation offset to move the whole 3D globe into the
  * unobstructed area when panels are open:
- * - Desktop (>= 640px): centers horizontally between any open left "All Trips" / Settings drawer
- *   and right Side Panel.
+ * - Desktop (>= 640px): centers horizontally between any open left "All Trips" drawer
+ *   and right Settings drawer / Side Panel (including when shifted beside Settings).
  * - Mobile (< 640px): dynamically centers the globe in the space available above the bottom panel.
  */
 export function computeGlobePanelOffset(
@@ -353,10 +388,15 @@ export function computeGlobePanelOffset(
 ): { x: number; y: number } {
   const sidePanelVisible = typeof panels === 'boolean' ? panels : panels.sidePanelVisible;
   const allTripsOpen = typeof panels === 'boolean' ? false : Boolean(panels.allTripsOpen);
+  const settingsOpen = typeof panels === 'boolean' ? false : Boolean(panels.settingsOpen);
   const mobileBottomOccupied =
     typeof panels === 'boolean' ? 0 : Math.max(0, panels.mobileBottomOccupied ?? 0);
 
-  if ((!sidePanelVisible && !allTripsOpen) || viewport.width <= 0 || viewport.height <= 0) {
+  if (
+    (!sidePanelVisible && !allTripsOpen && !settingsOpen) ||
+    viewport.width <= 0 ||
+    viewport.height <= 0
+  ) {
     return { x: 0, y: 0 };
   }
 
@@ -367,12 +407,14 @@ export function computeGlobePanelOffset(
     const leftOccupied = allTripsOpen
       ? Math.min(LEFT_DRAWER_MAX_WIDTH, viewport.width - 32) + LEFT_DRAWER_MARGIN_START
       : 0;
-    const rightOccupied = sidePanelVisible
-      ? Math.min(SIDE_PANEL_MAX_WIDTH, viewport.width - 32) + SIDE_PANEL_MARGIN_END
-      : 0;
+    const rightOccupied = computeDesktopRightOccupied(
+      viewport.width,
+      sidePanelVisible,
+      settingsOpen,
+    );
 
     const availLeft = leftOccupied;
-    const availRight = viewport.width - rightOccupied;
+    const availRight = Math.max(availLeft, viewport.width - rightOccupied);
     const availCenterX = (availLeft + availRight) / 2;
     const screenShiftX = availCenterX - viewport.width / 2;
     return { x: screenShiftX / fitScale, y: 0 };

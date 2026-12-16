@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useAtlas } from '../state/AtlasContext';
 import { useMapPanels } from '../state/MapPanelsContext';
 import {
@@ -6,7 +6,7 @@ import {
   DEFAULT_ZOOM_HUD_SIZE,
   type HudSize,
 } from '../utils/viewableMap';
-import { useIsSmallViewport, useViewportSize } from '../utils/viewport';
+import { useViewportSize } from '../utils/viewport';
 import { CountrySearch } from './CountrySearch';
 import { UserAvatar } from './UserAvatar';
 
@@ -22,8 +22,6 @@ export function MinimalCornerHUD({
   onResetView,
 }: MinimalCornerHUDProps) {
   const {
-    visitedVisibleCount,
-    trips,
     allTripsOpen,
     settingsOpen,
     storageWarning,
@@ -36,20 +34,11 @@ export function MinimalCornerHUD({
     dismissStorageWarning,
   } = useAtlas();
 
-  const isSmallViewport = useIsSmallViewport();
   const viewport = useViewportSize();
   const mapPanels = useMapPanels();
-  const [mobileCounterOpen, setMobileCounterOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [hudSize, setHudSize] = useState<HudSize>(DEFAULT_ZOOM_HUD_SIZE);
   const zoomHudRef = useRef<HTMLDivElement | null>(null);
-  const counterId = useId();
-
-  useEffect(() => {
-    if (!isSmallViewport) {
-      setMobileCounterOpen(false);
-    }
-  }, [isSmallViewport]);
 
   useLayoutEffect(() => {
     const el = zoomHudRef.current;
@@ -86,45 +75,29 @@ export function MinimalCornerHUD({
     [hudPosition.adapted, hudPosition.bottom, hudPosition.right],
   );
 
-  const showCounter = !isSmallViewport || mobileCounterOpen;
-
   return (
     <>
-      {/* Top-Left: Quiet Editorial Title & Visited Counter */}
-      <header className={`hud-top-left${isSmallViewport && mobileCounterOpen ? ' is-counter-open' : ''}`}>
-        <h1 className="hud-brand">
-          {isSmallViewport ? (
-            <button
-              type="button"
-              className="hud-brand-btn"
-              aria-expanded={mobileCounterOpen}
-              aria-controls={counterId}
-              onClick={() => setMobileCounterOpen((v) => !v)}
-            >
-              Atlas
-            </button>
-          ) : (
-            'Atlas'
-          )}
-        </h1>
-        <span
-          id={counterId}
-          className="hud-counter"
-          aria-live="polite"
-          hidden={!showCounter}
+      {/* Top-Left: Quiet Editorial Title & All Trips Trigger */}
+      <header className="hud-top-left">
+        <h1 className="hud-brand">Atlas</h1>
+        <span className="hud-divider" aria-hidden="true" />
+        <button
+          type="button"
+          className="hud-btn"
+          aria-label="All Trips"
+          aria-expanded={allTripsOpen}
+          aria-controls="all-trips-drawer"
+          title="All Trips"
+          onClick={() => setAllTripsOpen(!allTripsOpen)}
         >
-          {visitedVisibleCount === 0 ? (
-            'Click any country to begin'
-          ) : (
-            <>
-              <strong>{visitedVisibleCount}</strong> visited · {trips.length}{' '}
-              {trips.length === 1 ? 'trip' : 'trips'}
-            </>
-          )}
-        </span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" strokeLinecap="round" />
+          </svg>
+          <span className="hud-btn-label">All Trips</span>
+        </button>
       </header>
 
-      {/* Top-Right: Search, All Trips, and Sign-in/Settings or User Avatar */}
+      {/* Top-Right: Search and Sign-in/Settings or User Avatar */}
       <nav
         className={`hud-top-right${searchOpen ? ' is-search-open' : ''}`}
         aria-label="Atlas controls"
@@ -132,21 +105,6 @@ export function MinimalCornerHUD({
         <CountrySearch onOpenChange={setSearchOpen} />
 
         <div className="hud-pill-group">
-          <button
-            type="button"
-            className="hud-btn"
-            aria-expanded={allTripsOpen}
-            aria-controls="all-trips-drawer"
-            onClick={() => setAllTripsOpen(!allTripsOpen)}
-          >
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" strokeLinecap="round" />
-            </svg>
-            <span className="hud-btn-label">All Trips</span>
-          </button>
-
-          <span className="hud-divider" aria-hidden="true" />
-
           {user ? (
             <button
               type="button"

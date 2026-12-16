@@ -223,12 +223,12 @@ describe('Phase 2: Google Sign-In, Cloud Sync, Conflict Resolution & Account Lif
     fireEvent.error(avatarImg!);
     expect(within(avatarBtn).getByText('A')).toBeInTheDocument();
 
-    // Clicking the circular avatar opens Settings with Account info & Synced status
+    // Clicking the circular avatar opens Settings with Account info and without the 'Synced' badge
     await user.click(avatarBtn);
     const settings = screen.getByRole('dialog', { name: 'Settings' });
     expect(within(settings).getByText('Alice Explorer')).toBeInTheDocument();
     expect(within(settings).getByText('alice@example.com')).toBeInTheDocument();
-    expect(within(settings).getByText('Synced')).toBeInTheDocument();
+    expect(within(settings).queryByText('Synced')).not.toBeInTheDocument();
     expect(within(settings).getByText('Synced to account')).toBeInTheDocument();
     expect(within(settings).getAllByText('This device only').length).toBeGreaterThanOrEqual(2);
 
@@ -409,7 +409,7 @@ describe('Phase 2: Google Sign-In, Cloud Sync, Conflict Resolution & Account Lif
     }
   });
 
-  it('deletes account and all cloud data after red modal confirmation', async () => {
+  it('shows Delete account only when logged in, moves Clear all trips to Danger Zone, hides Demo Data for logged-in users with trips, and places Sign out inline', async () => {
     const user = userEvent.setup();
     const repo = createLocalStorageRepository(createMemoryStorage());
     const cloudTrip = makeTrip({ id: 'cloud-jpn', countryCodes: ['JPN'] });
@@ -419,20 +419,76 @@ describe('Phase 2: Google Sign-In, Cloud Sync, Conflict Resolution & Account Lif
     });
 
     const { container } = render(<App repository={repo} cloudSync={mock.adapter} />);
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
 
+    // Signed out with 0 trips: Demo Data is shown; Danger Zone (Clear all trips & Delete account) is hidden
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    let settings = screen.getByRole('dialog', { name: 'Settings' });
+    expect(within(settings).getByText('Demo Data')).toBeInTheDocument();
+    expect(within(settings).queryByRole('button', { name: 'Clear all trips' })).not.toBeInTheDocument();
+    expect(within(settings).queryByRole('button', { name: 'Delete account' })).not.toBeInTheDocument();
+    expect(within(settings).queryByText('Danger Zone')).not.toBeInTheDocument();
+    await user.click(within(settings).getByRole('button', { name: 'Close Settings' }));
+
+    // Sign in with 1 cloud trip
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
     await waitFor(() => {
       expect(container.querySelector('path[data-country-code="JPN"]')?.getAttribute('data-visited')).toBe('true');
     });
 
+    // Signed in with >= 1 trip:
+    // - Account card places identity & Sign out action inline with text label + icon fallback
+    // - Demo Data section is hidden
+    // - Both Clear all trips and Delete account live in the very last section (Danger Zone)
     await user.click(screen.getByRole('button', { name: 'Settings' }));
-    const settings = screen.getByRole('dialog', { name: 'Settings' });
-    await user.click(within(settings).getByRole('button', { name: 'Delete account' }));
+    settings = screen.getByRole('dialog', { name: 'Settings' });
+    const accountCard = settings.querySelector('.settings-account-card.is-signed-in') as HTMLElement;
+    expect(accountCard).toBeTruthy();
+    expect(within(accountCard).queryByRole('button', { name: 'Delete account' })).not.toBeInTheDocument();
+    const signOutBtn = within(accountCard).getByRole('button', { name: 'Sign out' });
+    expect(signOutBtn.querySelector('.settings-signout-label')?.textContent).toBe('Sign out');
+    expect(signOutBtn.querySelector('svg.settings-signout-icon')).toBeTruthy();
 
-    const confirmModal = container.querySelector('dialog.confirm-modal') as HTMLElement;
+    expect(within(settings).queryByText('Demo Data')).not.toBeInTheDocument();
+    expect(within(settings).queryByRole('button', { name: 'Load sample trips' })).not.toBeInTheDocument();
+
+    const sections = settings.querySelectorAll('.panel-body > section.settings-section');
+    const lastSection = sections[sections.length - 1] as HTMLElement;
+    expect(lastSection).toHaveClass('settings-danger-section');
+    expect(within(lastSection).getByText('Danger Zone')).toBeInTheDocument();
+    const clearAllBtn = within(lastSection).getByRole('button', { name: 'Clear all trips' });
+    const deleteBtn = within(lastSection).getByRole('button', { name: 'Delete account' });
+
+    // Clear all trips from Danger Zone requires danger confirmation modal
+    await user.click(clearAllBtn);
+    let confirmModal = container.querySelector('dialog.confirm-modal') as HTMLElement;
     expect(confirmModal).toBeTruthy();
+    expect(confirmModal).toHaveClass('is-danger');
+    expect(confirmModal.textContent).toContain('Clear all trips?');
+    await user.click(within(confirmModal).getByRole('button', { name: 'Clear all trips' }));
+
+    await waitFor(() => {
+      expect(mock.getCloudTrips(ALICE.uid)).toHaveLength(0);
+    });
+    // Now logged in with 0 trips: Demo Data reappears and Clear all trips disappears while Delete account stays
+    expect(within(settings).getByText('Demo Data')).toBeInTheDocument();
+    expect(within(lastSection).queryByRole('button', { name: 'Clear all trips' })).not.toBeInTheDocument();
+    expect(within(lastSection).getByRole('button', { name: 'Delete account' })).toBeInTheDocument();
+
+    // Clicking Delete account opens a danger confirmation popup; Cancel keeps the account intact
+    await user.click(deleteBtn);
+    confirmModal = container.querySelector('dialog.confirm-modal') as HTMLElement;
+    expect(confirmModal).toBeTruthy();
+    expect(confirmModal).toHaveClass('is-danger');
     expect(confirmModal.textContent).toContain('Delete account & cloud data?');
-    await user.click(within(confirmModal).getByRole('button', { name: 'Yes' }));
+    expect(confirmModal.textContent).toContain('cannot be undone');
+    await user.click(within(confirmModal).getByRole('button', { name: 'Cancel' }));
+    expect(container.querySelector('dialog.confirm-modal')).toBeNull();
+    expect(mock.isAccountDeleted(ALICE.uid)).toBe(false);
+
+    // Confirming permanently deletes account and cloud data, and hides Danger Zone
+    await user.click(deleteBtn);
+    confirmModal = container.querySelector('dialog.confirm-modal') as HTMLElement;
+    await user.click(within(confirmModal).getByRole('button', { name: 'Delete permanently' }));
 
     await waitFor(() => {
       expect(mock.isAccountDeleted(ALICE.uid)).toBe(true);
@@ -440,5 +496,7 @@ describe('Phase 2: Google Sign-In, Cloud Sync, Conflict Resolution & Account Lif
     expect(mock.getCloudTrips(ALICE.uid)).toHaveLength(0);
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
     expect(container.querySelector('path[data-country-code="JPN"]')?.getAttribute('data-visited')).toBe('false');
+    expect(within(settings).queryByRole('button', { name: 'Delete account' })).not.toBeInTheDocument();
+    expect(within(settings).queryByText('Danger Zone')).not.toBeInTheDocument();
   });
 });

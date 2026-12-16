@@ -93,11 +93,41 @@ export function measureFixedElementRect(el: HTMLElement | null): ScreenRect | nu
  */
 export function getLeftDrawerFallbackRect(): ScreenRect {
   const { width: vw, height: vh } = getViewportSize();
+  if (vw < 640) {
+    return {
+      left: 12,
+      top: 66,
+      right: Math.max(12, vw - 12),
+      bottom: Math.max(66, vh - 12),
+    };
+  }
   const w = Math.min(390, Math.max(0, vw - 32));
   return {
     left: 20,
     top: 72,
     right: 20 + w,
+    bottom: Math.max(72, vh - 20),
+  };
+}
+
+/**
+ * Default fallback rect for `.drawer-right` in non-layout test environments (jsdom).
+ */
+export function getRightDrawerFallbackRect(): ScreenRect {
+  const { width: vw, height: vh } = getViewportSize();
+  if (vw < 640) {
+    return {
+      left: 12,
+      top: 66,
+      right: Math.max(12, vw - 12),
+      bottom: Math.max(66, vh - 12),
+    };
+  }
+  const w = Math.min(390, Math.max(0, vw - 32));
+  return {
+    left: Math.max(0, vw - 20 - w),
+    top: 72,
+    right: Math.max(0, vw - 20),
     bottom: Math.max(72, vh - 20),
   };
 }
@@ -184,6 +214,8 @@ export interface RegisterMapPanelOptions {
   getFallbackRect: () => ScreenRect;
   /** String key representing layout-affecting state (position, collapse, selection). */
   layoutKey?: string;
+  /** Horizontal pixel offset applied to the resting layout rect (e.g. CSS translate shift). */
+  rectOffsetX?: number;
 }
 
 export function useRegisterMapPanel({
@@ -193,6 +225,7 @@ export function useRegisterMapPanel({
   dock,
   getFallbackRect,
   layoutKey = '',
+  rectOffsetX = 0,
 }: RegisterMapPanelOptions) {
   const { registerPanel, unregisterPanel } = useContext(MapPanelsActionsContext);
   const fallbackRef = useRef(getFallbackRect);
@@ -213,7 +246,16 @@ export function useRegisterMapPanel({
 
     const report = () => {
       const el = ref.current;
-      const rect = measureFixedElementRect(el) ?? fallbackRef.current();
+      const baseRect = measureFixedElementRect(el) ?? fallbackRef.current();
+      const rect: ScreenRect =
+        rectOffsetX !== 0
+          ? {
+              left: baseRect.left + rectOffsetX,
+              top: baseRect.top,
+              right: baseRect.right + rectOffsetX,
+              bottom: baseRect.bottom,
+            }
+          : baseRect;
       const resolvedDock: PanelDock =
         dock === 'auto-drawer' ? detectDrawerDock(rect, getViewportSize().width) : dock;
       registerPanel({ id, dock: resolvedDock, rect });
@@ -233,5 +275,5 @@ export function useRegisterMapPanel({
       observer?.disconnect();
       window.removeEventListener('resize', report);
     };
-  }, [active, dock, id, layoutKey, ref, registerPanel]);
+  }, [active, dock, id, layoutKey, rectOffsetX, ref, registerPanel]);
 }

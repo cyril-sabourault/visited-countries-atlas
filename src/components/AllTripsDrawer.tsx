@@ -75,7 +75,15 @@ export function buildVerticalTimelineGroups(
 }
 
 export function AllTripsDrawer() {
-  const { allTripsOpen, setAllTripsOpen, trips, worldMap, selectCountriesAndFocus } = useAtlas();
+  const {
+    allTripsOpen,
+    settingsOpen,
+    setAllTripsOpen,
+    trips,
+    visitedVisibleCount,
+    worldMap,
+    selectCountriesAndFocus,
+  } = useAtlas();
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const headingId = useId();
   const drawerRef = useRef<HTMLElement | null>(null);
@@ -104,13 +112,13 @@ export function AllTripsDrawer() {
   useEffect(() => {
     if (!allTripsOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !settingsOpen) {
         setAllTripsOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [allTripsOpen, setAllTripsOpen]);
+  }, [allTripsOpen, setAllTripsOpen, settingsOpen]);
 
   if (!allTripsOpen) return null;
 
@@ -161,9 +169,8 @@ export function AllTripsDrawer() {
       aria-labelledby={headingId}
       className="panel-shell drawer-left"
     >
-      <header className="panel-header">
+      <header className="panel-header panel-header-compact">
         <div className="panel-title-wrap">
-          <div className="panel-eyebrow">Chronological Log</div>
           <h2 id={headingId} className="panel-title">
             All Trips
           </h2>
@@ -192,11 +199,19 @@ export function AllTripsDrawer() {
         ) : (
           <>
             <div className="timeline-controls">
-              <span className="memory-count">
-                {trips.length} {trips.length === 1 ? 'trip' : 'trips'} total
+              <span className="memory-count timeline-summary-counter" aria-live="polite">
+                <strong>{visitedVisibleCount}</strong>{' '}
+                {visitedVisibleCount === 1 ? 'country' : 'countries'} visited,{' '}
+                <strong>{trips.length}</strong> {trips.length === 1 ? 'trip' : 'trips'}
               </span>
+            </div>
 
-              <div className="sort-segmented" role="group" aria-label="Sort trips chronologically">
+            <div className="timeline-stage">
+              <div
+                className="sort-segmented timeline-sort-aligned"
+                role="group"
+                aria-label="Sort trips chronologically"
+              >
                 <button
                   type="button"
                   className="sort-btn"
@@ -214,55 +229,55 @@ export function AllTripsDrawer() {
                   Oldest
                 </button>
               </div>
-            </div>
 
-            {yearGroups.length > 0 && (
-              <div className="vertical-timeline" aria-label="Trip timeline by year and month">
-                {yearGroups.map((group) => (
-                  <section
-                    key={group.year}
-                    className="timeline-year-group"
-                    aria-label={`Trips in ${group.year}`}
-                  >
-                    <div className="timeline-year-row">
-                      <span className="timeline-year-dot" aria-hidden="true" />
-                      <h3 className="timeline-year-heading">{group.year}</h3>
-                    </div>
+              {yearGroups.length > 0 && (
+                <div className="vertical-timeline" aria-label="Trip timeline by year and month">
+                  {yearGroups.map((group) => (
+                    <section
+                      key={group.year}
+                      className="timeline-year-group"
+                      aria-label={`Trips in ${group.year}`}
+                    >
+                      <div className="timeline-year-row">
+                        <span className="timeline-year-dot" aria-hidden="true" />
+                        <h3 className="timeline-year-heading">{group.year}</h3>
+                      </div>
 
-                    <div className="timeline-year-content">
-                      {group.months.map((monthBucket) => (
-                        <div key={monthBucket.month} className="timeline-month-group">
-                          <div className="timeline-month-row">
-                            <span className="timeline-month-dot" aria-hidden="true" />
-                            <h4 className="timeline-month-heading">{monthBucket.label}</h4>
+                      <div className="timeline-year-content">
+                        {group.months.map((monthBucket) => (
+                          <div key={monthBucket.month} className="timeline-month-group">
+                            <div className="timeline-month-row">
+                              <span className="timeline-month-dot" aria-hidden="true" />
+                              <h4 className="timeline-month-heading">{monthBucket.label}</h4>
+                            </div>
+                            <ul className="trip-list timeline-month-trips">
+                              {monthBucket.trips.map((trip) => renderTripCard(trip, false))}
+                            </ul>
                           </div>
-                          <ul className="trip-list timeline-month-trips">
-                            {monthBucket.trips.map((trip) => renderTripCard(trip, false))}
-                          </ul>
-                        </div>
-                      ))}
+                        ))}
 
-                      {group.yearOnlyTrips.length > 0 && (
-                        <div className="timeline-month-group">
-                          <ul className="trip-list timeline-month-trips">
-                            {group.yearOnlyTrips.map((trip) => renderTripCard(trip, false))}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  </section>
-                ))}
-              </div>
-            )}
+                        {group.yearOnlyTrips.length > 0 && (
+                          <div className="timeline-month-group">
+                            <ul className="trip-list timeline-month-trips">
+                              {group.yearOnlyTrips.map((trip) => renderTripCard(trip, false))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              )}
 
-            {undatedTrips.length > 0 && (
-              <section className="timeline-undated-section" aria-label="Undated trips">
-                <h3 className="timeline-section-label">Date not set</h3>
-                <ul className="trip-list">
-                  {undatedTrips.map((trip) => renderTripCard(trip, true))}
-                </ul>
-              </section>
-            )}
+              {undatedTrips.length > 0 && (
+                <section className="timeline-undated-section" aria-label="Undated trips">
+                  <h3 className="timeline-section-label">Date not set</h3>
+                  <ul className="trip-list">
+                    {undatedTrips.map((trip) => renderTripCard(trip, true))}
+                  </ul>
+                </section>
+              )}
+            </div>
           </>
         )}
       </div>

@@ -29,6 +29,7 @@ import { getProjectedWorldMap, type ProjectedCountry, type ProjectedWorldMap } f
 import { defaultAtlasRepository, type AtlasRepository } from '../storage/atlasStorage';
 import { defaultCloudSyncAdapter, type CloudSyncAdapter } from '../storage/cloudSync';
 import type { AnchorBounds } from '../utils/popoverPosition';
+import { isSmallViewportWidth } from '../utils/viewport';
 
 export interface FocusRequest {
   countryCodes: string[];
@@ -114,6 +115,7 @@ interface AtlasContextValue {
   deleteTrip: (tripId: string) => void;
   replaceAllTrips: (nextTrips: TripRecord[]) => void;
   setPanelMode: (mode: PanelMode) => void;
+  setPanelCollapsed: (collapsed: boolean) => void;
   setShowAntarctica: (show: boolean) => void;
   setMapProjection: (mode: MapProjectionMode) => void;
   setAllTripsOpen: (open: boolean) => void;
@@ -661,6 +663,9 @@ export function AtlasProvider({
 
   const selectCountry = useCallback(
     (countryCode: string, anchor?: AnchorBounds | null, shouldFocusMap = false) => {
+      if (isSmallViewportWidth()) {
+        setAllTripsOpenState(false);
+      }
       setSelectedCountryCodes([countryCode]);
       setMultiSelectActive(false);
       setMapPickMode(null);
@@ -684,6 +689,9 @@ export function AtlasProvider({
       const visibleCodes = dedupeCodes(countryCodes).filter((c) => worldMap.byCode.has(c));
       if (visibleCodes.length === 0) return;
 
+      if (isSmallViewportWidth()) {
+        setAllTripsOpenState(false);
+      }
       setSelectedCountryCodes([visibleCodes[0]]);
       setMultiSelectActive(false);
       setMapPickMode(null);
@@ -724,6 +732,9 @@ export function AtlasProvider({
 
   const openPanelForSelection = useCallback(() => {
     if (selectedCountryCodes.length === 0) return;
+    if (isSmallViewportWidth()) {
+      setAllTripsOpenState(false);
+    }
     setPanelOpen(true);
   }, [selectedCountryCodes.length]);
 
@@ -878,6 +889,23 @@ export function AtlasProvider({
     [persistLocal],
   );
 
+  const setPanelCollapsed = useCallback(
+    (collapsed: boolean) => {
+      if (Boolean(preferencesRef.current.panelCollapsed) === collapsed) return;
+      const nextPrefs: AtlasPreferences = {
+        ...preferencesRef.current,
+        panelCollapsed: collapsed,
+      };
+      preferencesRef.current = nextPrefs;
+      setPreferences(nextPrefs);
+
+      // Per-device preference: always stored locally; keep local trips empty when cloud-synced
+      const cloudUid = activeCloudUidRef.current;
+      persistLocal(cloudUid ? [] : tripsRef.current, nextPrefs);
+    },
+    [persistLocal],
+  );
+
   const setShowAntarctica = useCallback(
     (show: boolean) => {
       if (preferencesRef.current.showAntarctica === show) return;
@@ -958,15 +986,39 @@ export function AtlasProvider({
     [cloudSync, persistLocal],
   );
 
-  const setAllTripsOpen = useCallback((open: boolean) => {
-    setAllTripsOpenState(open);
-    if (open) setSettingsOpenState(false);
-  }, []);
+  const setAllTripsOpen = useCallback(
+    (open: boolean) => {
+      setAllTripsOpenState(open);
+      if (open) {
+        setSettingsOpenState(false);
+        if (isSmallViewportWidth()) {
+          resetPanelSelection();
+        }
+      }
+    },
+    [resetPanelSelection],
+  );
 
   const setSettingsOpen = useCallback((open: boolean) => {
     setSettingsOpenState(open);
-    if (open) setAllTripsOpenState(false);
+    // On small-width devices, Settings opens on top of whatever panel is already open
+    if (open && !isSmallViewportWidth()) {
+      setAllTripsOpenState(false);
+    }
   }, []);
+
+  // If viewport shrinks to small width while both Country Panel and All Trips are open, keep only Country Panel
+  useEffect(() => {
+    if (!panelOpen || !allTripsOpen) return;
+    const enforceSmallExclusivity = () => {
+      if (isSmallViewportWidth()) {
+        setAllTripsOpenState(false);
+      }
+    };
+    enforceSmallExclusivity();
+    window.addEventListener('resize', enforceSmallExclusivity);
+    return () => window.removeEventListener('resize', enforceSmallExclusivity);
+  }, [allTripsOpen, panelOpen]);
 
   const dismissStorageWarning = useCallback(() => {
     setStorageWarning(null);
@@ -1026,6 +1078,7 @@ export function AtlasProvider({
       deleteTrip,
       replaceAllTrips,
       setPanelMode,
+      setPanelCollapsed,
       setShowAntarctica,
       setMapProjection,
       setAllTripsOpen,
@@ -1081,6 +1134,7 @@ export function AtlasProvider({
       deleteTrip,
       replaceAllTrips,
       setPanelMode,
+      setPanelCollapsed,
       setShowAntarctica,
       setMapProjection,
       setAllTripsOpen,

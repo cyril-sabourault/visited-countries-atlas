@@ -1,7 +1,7 @@
 import { useEffect, useMemo, type CSSProperties } from 'react';
 import { useAtlas } from '../state/AtlasContext';
 import { useViewableMapRect } from '../state/MapPanelsContext';
-import { useViewportSize } from '../utils/viewport';
+import { useIsSmallViewport, useViewportSize } from '../utils/viewport';
 
 export function MultiSelectBar() {
   const {
@@ -27,8 +27,10 @@ export function MultiSelectBar() {
 
   const viewableMap = useViewableMapRect();
   const viewport = useViewportSize();
+  const isSmallViewport = useIsSmallViewport();
 
   const barStyle = useMemo<CSSProperties | undefined>(() => {
+    if (isSmallViewport) return undefined;
     const isConstrainedX = viewableMap.left > 0 || viewableMap.right < viewport.width;
     const isConstrainedY = viewableMap.bottom < viewport.height;
     if (!isConstrainedX && !isConstrainedY) return undefined;
@@ -47,7 +49,7 @@ export function MultiSelectBar() {
       style.bottom = `${Math.max(22, Math.round(viewport.height - viewableMap.bottom + 14))}px`;
     }
     return Object.keys(style).length > 0 ? style : undefined;
-  }, [viewableMap, viewport.height, viewport.width]);
+  }, [isSmallViewport, viewableMap, viewport.height, viewport.width]);
 
   if (!multiSelectActive || panelOpen || selectedCountries.length === 0) return null;
 

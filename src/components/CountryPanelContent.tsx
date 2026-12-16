@@ -676,6 +676,34 @@ export function CountryPanelContent({
         </div>
       </header>
 
+      {isCollapsed && dirtyPromptVisible && (
+        <div className="panel-footer">
+          <div className="dirty-guard-slot" role="alert">
+            <span id={dirtyMsgId}>Unsaved changes</span>
+            <div style={{ display: 'flex', gap: '0.35rem' }}>
+              <button
+                type="button"
+                className="btn btn-danger-ghost"
+                style={{ minHeight: '30px', padding: '0.2rem 0.55rem', fontSize: '0.78rem' }}
+                onClick={onForceClose}
+              >
+                Discard
+              </button>
+              <button
+                ref={keepEditingBtnRef}
+                type="button"
+                className="btn btn-secondary"
+                style={{ minHeight: '30px', padding: '0.2rem 0.55rem', fontSize: '0.78rem' }}
+                aria-describedby={dirtyMsgId}
+                onClick={onDismissDirtyPrompt}
+              >
+                Keep editing
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {mode === 'memory' && isVisited ? (
         <div className="panel-body" hidden={isCollapsed}>
           <div className="memory-toolbar">
@@ -1035,7 +1063,7 @@ export function CountryPanelContent({
 
           {/* Pinned footer — action buttons always visible without scrolling */}
           <footer className="panel-footer">
-            {dirtyPromptVisible && (
+            {!isCollapsed && dirtyPromptVisible && (
               <div className="dirty-guard-slot" role="alert">
                 <span id={dirtyMsgId}>Unsaved changes</span>
                 <div style={{ display: 'flex', gap: '0.35rem' }}>

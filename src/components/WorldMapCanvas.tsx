@@ -205,8 +205,14 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const lastFlatPanelLayoutRef = useRef<{
     sidePanelOpen: boolean;
     leftDrawerOpen: boolean;
+    rightDrawerOpen: boolean;
     mobileBottomOccupied: number;
-  }>({ sidePanelOpen: false, leftDrawerOpen: false, mobileBottomOccupied: 0 });
+  }>({
+    sidePanelOpen: false,
+    leftDrawerOpen: false,
+    rightDrawerOpen: false,
+    mobileBottomOccupied: 0,
+  });
 
   // Flat 2D pan/zoom state
   const [transform, setTransform] = useState<ZoomTransform>(() => initialFlatTransformRef.current!);
@@ -232,6 +238,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   const lastGlobePanelLayoutRef = useRef<{
     sidePanelOpen: boolean;
     leftDrawerOpen: boolean;
+    rightDrawerOpen: boolean;
     mobileBottomOccupied: number;
     wasSmallViewport: boolean;
     wasGlobe: boolean;
@@ -239,6 +246,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
   }>({
     sidePanelOpen: false,
     leftDrawerOpen: false,
+    rightDrawerOpen: false,
     mobileBottomOccupied: 0,
     wasSmallViewport: false,
     wasGlobe: false,
@@ -341,11 +349,12 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     };
   }, [cancelLongPress, cancelTransformAnimation]);
 
-  // Smoothly shift the 3D globe into the open space between panels (left drawer / right Side Panel / mobile bottom sheet)
+  // Smoothly shift the 3D globe into the open space between panels (left All Trips drawer / right Settings drawer / right Side Panel / mobile bottom sheet)
   // and dynamically adapt globe zoom on small-width screens when the bottom panel collapses, expands, or closes.
   const isSidePanelVisible =
     panelOpen && selectedCountries.length > 0 && effectivePanelMode === 'side-panel';
-  const isLeftDrawerOpen = allTripsOpen || settingsOpen;
+  const isLeftDrawerOpen = allTripsOpen;
+  const isRightDrawerOpen = settingsOpen;
   const activeMobileBottomOccupied = isSmallViewport && isSidePanelVisible ? mobilePanelHeight : 0;
   const selectionKey = selectedCountryCodes.join(',');
 
@@ -367,10 +376,13 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     };
 
     const computeTarget = () => {
-      if (!isGlobe || (!isSidePanelVisible && !isLeftDrawerOpen)) return { x: 0, y: 0 };
+      if (!isGlobe || (!isSidePanelVisible && !isLeftDrawerOpen && !isRightDrawerOpen)) {
+        return { x: 0, y: 0 };
+      }
       return computeGlobePanelOffset(activeMap.width, activeMap.height, getViewport(), {
         sidePanelVisible: isSidePanelVisible,
         allTripsOpen: isLeftDrawerOpen,
+        settingsOpen: isRightDrawerOpen,
         mobileBottomOccupied: activeMobileBottomOccupied,
       });
     };
@@ -379,6 +391,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     const nextLayout = {
       sidePanelOpen: isSidePanelVisible,
       leftDrawerOpen: isLeftDrawerOpen,
+      rightDrawerOpen: isRightDrawerOpen,
       mobileBottomOccupied: activeMobileBottomOccupied,
       wasSmallViewport: isSmallViewport,
       wasGlobe: isGlobe,
@@ -492,6 +505,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     activeMobileBottomOccupied,
     isGlobe,
     isLeftDrawerOpen,
+    isRightDrawerOpen,
     isSidePanelVisible,
     isSmallViewport,
     selectionKey,
@@ -1332,6 +1346,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       };
       const sidePanelOpen = effectivePanelMode === 'side-panel';
       const leftDrawerOpen = isLeftDrawerOpen;
+      const rightDrawerOpen = isRightDrawerOpen;
       const isSameSelection = isSidePanelVisible && countryCodes.join(',') === selectionKey;
       const mobileBottomOccupied = isSmallViewport && isSameSelection ? mobilePanelHeight : 0;
 
@@ -1365,7 +1380,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           worldMap.width,
           worldMap.height,
           viewport,
-          { sidePanelOpen, leftDrawerOpen, mobileBottomOccupied },
+          { sidePanelOpen, leftDrawerOpen, rightDrawerOpen, mobileBottomOccupied },
           BASE_GLOBE_SCALE,
         );
         const fallbackArea = frameItems.length === 1 ? frameItems[0].area : 2500;
@@ -1382,10 +1397,11 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
           },
         );
         const targetOffset =
-          sidePanelOpen || leftDrawerOpen
+          sidePanelOpen || leftDrawerOpen || rightDrawerOpen
             ? computeGlobePanelOffset(worldMap.width, worldMap.height, viewport, {
                 sidePanelVisible: sidePanelOpen,
                 allTripsOpen: leftDrawerOpen,
+                settingsOpen: rightDrawerOpen,
                 mobileBottomOccupied,
               })
             : { x: 0, y: 0 };
@@ -1442,6 +1458,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         viewport,
         sidePanelOpen,
         leftDrawerOpen,
+        rightDrawerOpen,
         mobileBottomOccupied,
         targetBox,
         fillRatio,
@@ -1449,7 +1466,12 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         maxScale: isSmallViewport ? MAX_FLAT_ZOOM : MAX_FLAT_FOCUS_ZOOM,
       });
 
-      lastFlatPanelLayoutRef.current = { sidePanelOpen, leftDrawerOpen, mobileBottomOccupied };
+      lastFlatPanelLayoutRef.current = {
+        sidePanelOpen,
+        leftDrawerOpen,
+        rightDrawerOpen,
+        mobileBottomOccupied,
+      };
       applyTransform(next, true, duration);
       const flatAnchorBounds = computeScreenBoundsForCountries(
         frameItems,
@@ -1466,6 +1488,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       effectivePanelMode,
       isGlobe,
       isLeftDrawerOpen,
+      isRightDrawerOpen,
       isSidePanelVisible,
       isSmallViewport,
       mobilePanelHeight,
@@ -1481,6 +1504,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     const nextLayout = {
       sidePanelOpen: isSidePanelVisible,
       leftDrawerOpen: isLeftDrawerOpen,
+      rightDrawerOpen: isRightDrawerOpen,
       mobileBottomOccupied: activeMobileBottomOccupied,
     };
     const prevLayout = lastFlatPanelLayoutRef.current;
@@ -1490,6 +1514,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
       isGlobe ||
       (prevLayout.sidePanelOpen === nextLayout.sidePanelOpen &&
         prevLayout.leftDrawerOpen === nextLayout.leftDrawerOpen &&
+        prevLayout.rightDrawerOpen === nextLayout.rightDrawerOpen &&
         prevLayout.mobileBottomOccupied === nextLayout.mobileBottomOccupied)
     ) {
       return;
@@ -1538,6 +1563,7 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     getLiveViewportAndViewable,
     isGlobe,
     isLeftDrawerOpen,
+    isRightDrawerOpen,
     isSidePanelVisible,
     worldMap.height,
     worldMap.width,

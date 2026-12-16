@@ -63,12 +63,17 @@ describe('World Atlas Phase 1 E2E flows', () => {
     await user.type(within(panel).getByLabelText(/Year/i), '2019');
     await user.click(within(panel).getByRole('button', { name: 'Save trip' }));
 
-    // Reload persistence
+    // Reload persistence — counter lives inside the opened All Trips panel
     unmount();
     const { container: reloadedContainer } = render(<App repository={repo} />);
     const reloadedJapan = reloadedContainer.querySelector('path[data-country-code="JPN"]')!;
     expect(reloadedJapan.getAttribute('data-visited')).toBe('true');
-    expect(screen.getByText(/visited/i).textContent).toContain('1 visited · 2 trips');
+    await user.click(screen.getByRole('button', { name: 'All Trips' }));
+    const reloadedAllTrips = screen.getByRole('dialog', { name: 'All Trips' });
+    expect(
+      reloadedAllTrips.querySelector('.memory-count')?.textContent?.replace(/\s+/g, ' ').trim(),
+    ).toBe('1 country visited, 2 trips');
+    await user.click(within(reloadedAllTrips).getByRole('button', { name: 'Close All Trips drawer' }));
 
     // Open Japan and test Yes/No delete confirmation modal
     await user.click(reloadedJapan);
@@ -229,10 +234,36 @@ describe('World Atlas Phase 1 E2E flows', () => {
     await user.click(screen.getByRole('button', { name: /All Trips/i }));
     const drawer = screen.getByRole('dialog', { name: 'All Trips' });
 
+    // No 'Chronological Log' eyebrow in header; counter replaces memory-count inside the panel with bold numbers
+    expect(within(drawer).queryByText('Chronological Log')).not.toBeInTheDocument();
+    const summaryCounter = drawer.querySelector('.memory-count.timeline-summary-counter')!;
+    expect(summaryCounter.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      '3 countries visited, 3 trips',
+    );
+    expect(
+      Array.from(summaryCounter.querySelectorAll('strong')).map((el) => el.textContent),
+    ).toEqual(['3', '3']);
+
     const yearHeadings = Array.from(drawer.querySelectorAll('.timeline-year-heading')).map(
       (el) => el.textContent,
     );
     expect(yearHeadings).toEqual(['2025', '2024']);
+
+    // Sort segmented control sits in .timeline-stage aligned with the first year heading and stays fixed on sort toggle
+    const sortGroup = drawer.querySelector('.timeline-stage > .sort-segmented.timeline-sort-aligned');
+    expect(sortGroup).not.toBeNull();
+    await user.click(within(drawer).getByRole('button', { name: 'Oldest' }));
+    expect(
+      Array.from(drawer.querySelectorAll('.timeline-year-heading')).map((el) => el.textContent),
+    ).toEqual(['2024', '2025']);
+    expect(drawer.querySelector('.timeline-stage > .sort-segmented.timeline-sort-aligned')).toBe(
+      sortGroup,
+    );
+
+    await user.click(within(drawer).getByRole('button', { name: 'Newest' }));
+    expect(
+      Array.from(drawer.querySelectorAll('.timeline-year-heading')).map((el) => el.textContent),
+    ).toEqual(['2025', '2024']);
 
     // Only months with trips appear (October & March in 2025, June in 2024 — NO April, NO empty months!)
     const monthHeadings = Array.from(drawer.querySelectorAll('.timeline-month-heading')).map(
@@ -266,11 +297,15 @@ describe('World Atlas Phase 1 E2E flows', () => {
 
     await user.click(screen.getByRole('button', { name: 'Dock as side panel' }));
     expect(container.querySelector('.panel-side')).not.toBeNull();
+    expect(container.querySelector('.panel-drag-bar')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Move Brazil panel/i })).not.toBeInTheDocument();
     expect(screen.getByLabelText(/Memories, notes/i)).toHaveValue('Rio carnival');
 
-    // Switch back to Anchored Popover via Side Panel header icon
+    // Switch back to Anchored Popover via Side Panel header icon -> drag handle returns
     await user.click(screen.getByRole('button', { name: 'Switch to anchored popover' }));
     expect(container.querySelector('.panel-popover')).not.toBeNull();
+    expect(container.querySelector('.panel-drag-bar')).not.toBeNull();
+    expect(screen.getByRole('button', { name: /Move Brazil panel/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/Memories, notes/i)).toHaveValue('Rio carnival');
   });
 
@@ -390,11 +425,11 @@ describe('World Atlas Phase 1 E2E flows', () => {
     expect(within(drawer).getByRole('heading', { name: 'Date not set' })).toBeInTheDocument();
   });
 
-  it('collapses and expands the Anchored Popover via the header chevron while preserving form input', async () => {
+  it('collapses and expands the Anchored Popover via the header chevron while preserving form input and persisting collapsed state', async () => {
     const user = userEvent.setup();
     const repo = createLocalStorageRepository(createMemoryStorage());
 
-    const { container } = render(<App repository={repo} />);
+    const { container, unmount } = render(<App repository={repo} />);
 
     await user.click(container.querySelector('path[data-country-code="FRA"]')!);
     const popover = container.querySelector('.panel-popover') as HTMLElement;
@@ -407,13 +442,34 @@ describe('World Atlas Phase 1 E2E flows', () => {
 
     expect(popover.getAttribute('data-collapsed')).toBe('true');
     expect(popover.querySelector('.trip-form-shell')).toHaveAttribute('hidden');
+    expect(repo.load().data.preferences.panelCollapsed).toBe(true);
 
+    // Expanding France restores form state
     const expandBtn = within(popover).getByRole('button', { name: 'Expand France panel' });
     expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
     await user.click(expandBtn);
 
     expect(popover.getAttribute('data-collapsed')).toBe('false');
     expect(within(popover).getByLabelText(/Memories, notes/i)).toHaveValue('Paris cafes');
+    expect(repo.load().data.preferences.panelCollapsed).toBe(false);
+
+    // Collapse again, close panel, switch to another country, and reload -> stays collapsed until user clicks chevron
+    await user.click(within(popover).getByRole('button', { name: 'Collapse France panel' }));
+    await user.click(within(popover).getByRole('button', { name: /Close/i }));
+    await user.click(within(popover).getByRole('button', { name: 'Discard' }));
+
+    await user.click(container.querySelector('path[data-country-code="ITA"]')!);
+    const italyPopover = container.querySelector('.panel-popover') as HTMLElement;
+    expect(italyPopover.getAttribute('data-collapsed')).toBe('true');
+
+    unmount();
+    const { container: reloadedContainer } = render(<App repository={repo} />);
+    await user.click(reloadedContainer.querySelector('path[data-country-code="ESP"]')!);
+    const spainPopover = reloadedContainer.querySelector('.panel-popover') as HTMLElement;
+    expect(spainPopover.getAttribute('data-collapsed')).toBe('true');
+    await user.click(within(spainPopover).getByRole('button', { name: 'Expand Spain panel' }));
+    expect(spainPopover.getAttribute('data-collapsed')).toBe('false');
+    expect(repo.load().data.preferences.panelCollapsed).toBe(false);
   });
 
   it('closes Anchored Popover on single ocean click (guarding dirty edits), switches on another country click, and stays open on pan/zoom', async () => {
@@ -1021,7 +1077,7 @@ describe('World Atlas Phase 1 E2E flows', () => {
     }
   }, 15000);
 
-  it('toggles HUD counter on brand click on small screens and applies upmost search & settings stacking classes', async () => {
+  it('places All Trips in the top-left HUD pill, docks Settings on the right, and applies upmost search & settings stacking classes', async () => {
     const user = userEvent.setup();
     const origWidth = window.innerWidth;
     const origHeight = window.innerHeight;
@@ -1032,25 +1088,59 @@ describe('World Atlas Phase 1 E2E flows', () => {
       const repo = createLocalStorageRepository(createMemoryStorage());
       const { container } = render(<App repository={repo} />);
 
-      // On small screens (< 640px), counter is hidden by default and brand button toggles it
-      const counter = container.querySelector('.hud-counter')!;
-      expect(counter).toHaveAttribute('hidden');
+      // Top-left HUD pill shows brand + divider + All Trips trigger (no top-bar counter)
+      const topLeftHud = container.querySelector('.hud-top-left') as HTMLElement;
+      expect(topLeftHud).not.toBeNull();
+      expect(within(topLeftHud).getByText('Atlas')).toBeInTheDocument();
+      expect(topLeftHud.querySelector('.hud-divider')).not.toBeNull();
+      expect(within(topLeftHud).getByRole('button', { name: 'All Trips' })).toBeInTheDocument();
+      expect(container.querySelector('.hud-counter')).toBeNull();
 
-      const brandBtn = screen.getByRole('button', { name: 'Atlas' });
-      expect(brandBtn).toHaveAttribute('aria-expanded', 'false');
+      // Top-right HUD no longer contains All Trips
+      const topRightHud = container.querySelector('.hud-top-right') as HTMLElement;
+      expect(within(topRightHud).queryByRole('button', { name: 'All Trips' })).not.toBeInTheDocument();
 
-      await user.click(brandBtn);
-      expect(brandBtn).toHaveAttribute('aria-expanded', 'true');
-      expect(counter).not.toHaveAttribute('hidden');
-      expect(container.querySelector('.hud-top-left')).toHaveClass('is-counter-open');
-
-      await user.click(brandBtn);
-      expect(brandBtn).toHaveAttribute('aria-expanded', 'false');
-      expect(counter).toHaveAttribute('hidden');
-
-      // Settings drawer carries .drawer-settings so it stacks above trip panels
+      // Settings drawer opens on the right (.drawer-right) and carries .drawer-settings so it stacks above trip panels
       await user.click(screen.getByRole('button', { name: 'Settings' }));
-      expect(screen.getByRole('dialog', { name: 'Settings' })).toHaveClass('drawer-settings');
+      const settingsDialog = screen.getByRole('dialog', { name: 'Settings' });
+      expect(settingsDialog).toHaveClass('drawer-right');
+      expect(settingsDialog).toHaveClass('drawer-settings');
+      await user.click(screen.getByRole('button', { name: 'Close Settings' }));
+
+      // Small-width exclusivity: only one of Country Panel or All Trips can be open at a time,
+      // while Settings can open on top of either and Escape closes Settings first
+      await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+      expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Settings' }));
+      expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'France' })).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'All Trips' }));
+      expect(screen.getByRole('dialog', { name: 'All Trips' })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'France' })).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Settings' }));
+      expect(screen.getByRole('dialog', { name: 'Settings' })).toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'All Trips' })).toBeInTheDocument();
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog', { name: 'Settings' })).not.toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'All Trips' })).toBeInTheDocument();
+
+      await user.click(container.querySelector('path[data-country-code="ITA"]')!);
+      expect(screen.getByRole('dialog', { name: 'Italy' })).toBeInTheDocument();
+      expect(screen.queryByRole('dialog', { name: 'All Trips' })).not.toBeInTheDocument();
+      await user.click(within(screen.getByRole('dialog', { name: 'Italy' })).getByRole('button', { name: /Close/i }));
+
+      // Multi-select bar on small screens relies on responsive CSS full-width-to-HUD rules (no inline left/maxWidth override)
+      fireEvent.click(container.querySelector('path[data-country-code="ESP"]')!, { metaKey: true });
+      const mobileMultiBar = screen.getByRole('region', { name: 'Multi-country trip selection' });
+      expect(mobileMultiBar.style.left).toBe('');
+      expect(mobileMultiBar.style.maxWidth).toBe('');
+      await user.click(within(mobileMultiBar).getByRole('button', { name: 'Clear' }));
 
       // Expanding search marks both .search-shell (.is-open) and .hud-top-right (.is-search-open) for upmost z-index & mobile centering
       await user.click(screen.getByRole('button', { name: 'Search countries and territories' }));
@@ -1100,13 +1190,24 @@ describe('World Atlas Phase 1 E2E flows', () => {
       expect(desktopHud).toHaveClass('is-adapted');
       expect(desktopHud.style.getPropertyValue('--hud-target-end')).toBe('450px');
 
-      // Closing France Side Panel while All Trips remains open on the left -> HUD returns to bottom-right
+      // Opening Settings on the right shifts BOTH the right Side Panel left beside Settings (406px) AND the zoom HUD left of the shifted Side Panel (856px)
+      await user.click(screen.getByRole('button', { name: 'Settings' }));
       const franceDialog = screen.getByRole('dialog', { name: 'France' });
+      expect(franceDialog).toHaveClass('is-shifted');
+      expect(franceDialog.style.getPropertyValue('--panel-shift-x')).toBe('406px');
+      expect(desktopHud).toHaveClass('is-adapted');
+      expect(desktopHud.style.getPropertyValue('--hud-target-end')).toBe('856px');
+
+      // Closing France Side Panel while Settings stays open on the right -> HUD sits left of Settings (390 + 20 + 20 = 430px)
       await user.click(within(franceDialog).getByRole('button', { name: /Close/i }));
+      expect(desktopHud).toHaveClass('is-adapted');
+      expect(desktopHud.style.getPropertyValue('--hud-target-end')).toBe('430px');
+
+      // Closing Settings restores HUD to default bottom-right
+      await user.click(screen.getByRole('button', { name: 'Close Settings' }));
       expect(desktopHud).not.toHaveClass('is-adapted');
 
       // Switch to Anchored Popover, open France, drag popover over the bottom-right corner -> HUD dodges it
-      await user.click(screen.getByRole('button', { name: 'All Trips' }));
       await user.click(desktopContainer.querySelector('path[data-country-code="FRA"]')!);
       await user.click(screen.getByRole('button', { name: 'Switch to anchored popover' }));
 
@@ -1259,7 +1360,8 @@ describe('World Atlas Phase 1 E2E flows', () => {
       expect(parseInt(multiBar.style.left, 10)).toBeGreaterThan(800);
       await user.click(within(multiBar).getByRole('button', { name: 'Clear' }));
 
-      // 7. Anchored Popover stays clear of the open left drawer (left >= 410 + 16 = 426px)
+      // 7. Anchored Popover stays clear of the right Settings drawer (right <= 1030 - 16 = 1014px)
+      //    and clear of the left All Trips drawer (left >= 410 + 16 = 426px)
       await user.click(screen.getByRole('button', { name: 'Settings' }));
       await user.click(
         within(screen.getByRole('dialog', { name: 'Settings' })).getByLabelText(/Anchored Popover/i),
@@ -1267,7 +1369,13 @@ describe('World Atlas Phase 1 E2E flows', () => {
       await user.click(container.querySelector('path[data-country-code="FRA"]')!);
       const popover = container.querySelector('.panel-popover') as HTMLElement;
       expect(popover).not.toBeNull();
-      expect(parseInt(popover.style.left, 10)).toBeGreaterThanOrEqual(426);
+      expect(parseInt(popover.style.left, 10) + 390).toBeLessThanOrEqual(1014);
+
+      await user.click(screen.getByRole('button', { name: 'All Trips' }));
+      await user.click(container.querySelector('path[data-country-code="FRA"]')!);
+      const popoverWithLeftDrawer = container.querySelector('.panel-popover') as HTMLElement;
+      expect(popoverWithLeftDrawer).not.toBeNull();
+      expect(parseInt(popoverWithLeftDrawer.style.left, 10)).toBeGreaterThanOrEqual(426);
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });

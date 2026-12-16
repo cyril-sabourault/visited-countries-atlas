@@ -79,7 +79,7 @@ describe('cameraFraming helpers', () => {
     expect(centerSide.x).toBeCloseTo(availSide.centerX, 1);
     expect(centerSide.x).toBeLessThan(centerFull.x - 180);
 
-    // Left drawer only (All Trips / Settings) -> available center shifts cleanly right
+    // Left drawer only (All Trips) -> available center shifts cleanly right
     const tLeft = computeFlatFocusTransform({
       mapWidth: MAP_W,
       mapHeight: MAP_H,
@@ -95,6 +95,20 @@ describe('cameraFraming helpers', () => {
     const centerLeft = mapPointToScreenWithTransform(730, 205, tLeft, MAP_W, MAP_H, VIEWPORT);
     expect(centerLeft.x).toBeCloseTo(availLeft.centerX, 1);
     expect(centerLeft.x).toBeGreaterThan(centerFull.x + 170);
+
+    // Right drawer only (Settings) -> available center shifts cleanly left
+    const availRightDrawer = getAvailableScreenRect(VIEWPORT, {
+      sidePanelOpen: false,
+      rightDrawerOpen: true,
+    });
+    expect(availRightDrawer.centerX).toBeLessThan(centerFull.x - 170);
+
+    // Right Settings drawer + shifted right Side Panel -> available center shifts further left
+    const availRightStacked = getAvailableScreenRect(VIEWPORT, {
+      sidePanelOpen: true,
+      rightDrawerOpen: true,
+    });
+    expect(availRightStacked.centerX).toBeLessThan(availSide.centerX - 150);
 
     // Both left drawer AND right Side Panel open -> centers in the middle gap & fits inside it
     const tBoth = computeFlatFocusTransform({
@@ -213,6 +227,22 @@ describe('cameraFraming helpers', () => {
     });
     expect(leftOnly.x).toBeGreaterThan(100);
     expect(leftOnly.y).toBe(0);
+
+    // Only right Settings drawer open -> shifts left
+    const settingsOnly = computeGlobePanelOffset(MAP_W, MAP_H, { width: 1440, height: 900 }, {
+      sidePanelVisible: false,
+      settingsOpen: true,
+    });
+    expect(settingsOnly.x).toBeLessThan(-100);
+    expect(settingsOnly.y).toBe(0);
+
+    // Both right Settings drawer and shifted Side Panel open -> shifts further left
+    const settingsAndSide = computeGlobePanelOffset(MAP_W, MAP_H, { width: 1440, height: 900 }, {
+      sidePanelVisible: true,
+      settingsOpen: true,
+    });
+    expect(settingsAndSide.x).toBeLessThan(rightOnly.x - 100);
+    expect(settingsAndSide.y).toBe(0);
 
     // Both All Trips (left, 390+20=410px) and Side Panel (right, 410+20=430px) open -> centers in the middle gap
     const bothOpen = computeGlobePanelOffset(MAP_W, MAP_H, { width: 1440, height: 900 }, {

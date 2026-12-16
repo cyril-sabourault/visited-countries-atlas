@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
 import { createMockTrips } from '../data/mockTrips';
 import type { PanelMode, SyncStatus, TripRecord } from '../domain/types';
 import { useAtlas } from '../state/AtlasContext';
-import { getLeftDrawerFallbackRect, useRegisterMapPanel } from '../state/MapPanelsContext';
+import { getRightDrawerFallbackRect, useRegisterMapPanel } from '../state/MapPanelsContext';
 import { parseAtlasImport, serializeAtlasExport } from '../storage/atlasStorage';
 import { useIsSmallViewport } from '../utils/viewport';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
@@ -42,10 +42,8 @@ function readFileAsText(file: File): Promise<string> {
   });
 }
 
-function getSyncStatusMeta(status: SyncStatus): { label: string; tone: string } {
+function getSyncStatusMeta(status: SyncStatus): { label: string; tone: string } | null {
   switch (status) {
-    case 'synced':
-      return { label: 'Synced', tone: 'synced' };
     case 'syncing':
       return { label: 'Syncing…', tone: 'syncing' };
     case 'offline':
@@ -53,7 +51,7 @@ function getSyncStatusMeta(status: SyncStatus): { label: string; tone: string } 
     case 'error':
       return { label: 'Sync issue', tone: 'error' };
     default:
-      return { label: 'Local only', tone: 'local' };
+      return null;
   }
 }
 
@@ -91,7 +89,7 @@ export function SettingsDrawer() {
     active: settingsOpen,
     ref: drawerRef,
     dock: 'auto-drawer',
-    getFallbackRect: getLeftDrawerFallbackRect,
+    getFallbackRect: getRightDrawerFallbackRect,
   });
 
   const [pendingAction, setPendingAction] = useState<PendingDataAction>(null);
@@ -120,6 +118,10 @@ export function SettingsDrawer() {
 
   const storageTargetLabel = user ? 'your account' : 'this browser';
   const syncMeta = getSyncStatusMeta(syncStatus);
+  const showDemoData = !(user && trips.length > 0);
+  const showClearAllTrips = trips.length > 0;
+  const showDeleteAccount = authAvailable && Boolean(user);
+  const showDangerZone = showClearAllTrips || showDeleteAccount;
 
   const applyMockTrips = () => {
     const mock = createMockTrips();
@@ -222,9 +224,9 @@ export function SettingsDrawer() {
   const confirmDescription = (() => {
     if (!pendingAction) return '';
     if (pendingAction.type === 'delete-account') {
-      return `Permanently delete your account (${user?.email || 'Google account'}) and all ${trips.length} synced ${
+      return `Permanently delete your account (${user?.email || 'Google account'}) and erase all ${trips.length} synced ${
         trips.length === 1 ? 'trip' : 'trips'
-      } from the cloud? This action cannot be undone.`;
+      }, routes, notes, and settings from the cloud? This action cannot be undone.`;
     }
     if (pendingAction.type === 'load-mock') {
       return `Loading sample trips will replace your ${trips.length} existing ${
@@ -250,7 +252,7 @@ export function SettingsDrawer() {
         id="settings-drawer"
         role="dialog"
         aria-labelledby={headingId}
-        className="panel-shell drawer-left drawer-settings"
+        className="panel-shell drawer-right drawer-settings"
       >
         <header className="panel-header">
           <div className="panel-title-wrap">
@@ -280,7 +282,7 @@ export function SettingsDrawer() {
               </h3>
 
               {user ? (
-                <div className="settings-account-card">
+                <div className="settings-account-card is-signed-in">
                   <div className="settings-account-identity">
                     <UserAvatar user={user} size="md" />
                     <div className="settings-account-text">
@@ -290,33 +292,45 @@ export function SettingsDrawer() {
                       {user.email && (
                         <div className="settings-account-email">{user.email}</div>
                       )}
-                      <span
-                        className={`settings-sync-badge is-${syncMeta.tone}`}
-                        role="status"
-                        aria-live="polite"
-                      >
-                        <span className="settings-sync-dot" aria-hidden="true" />
-                        {syncMeta.label}
-                      </span>
+                      {syncMeta && (
+                        <span
+                          className={`settings-sync-badge is-${syncMeta.tone}`}
+                          role="status"
+                          aria-live="polite"
+                        >
+                          <span className="settings-sync-dot" aria-hidden="true" />
+                          {syncMeta.label}
+                        </span>
+                      )}
                     </div>
                   </div>
 
                   <div className="settings-account-actions">
                     <button
                       type="button"
-                      className="btn btn-secondary"
+                      className="btn btn-secondary settings-signout-btn"
+                      aria-label="Sign out"
+                      title="Sign out"
                       disabled={authLoading}
                       onClick={() => void signOut()}
                     >
-                      Sign out
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-danger-ghost"
-                      disabled={authLoading}
-                      onClick={() => setPendingAction({ type: 'delete-account' })}
-                    >
-                      Delete account
+                      <svg
+                        className="settings-signout-icon"
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                        <polyline points="16 17 21 12 16 7" />
+                        <line x1="21" y1="12" x2="9" y2="12" />
+                      </svg>
+                      <span className="settings-signout-label">Sign out</span>
                     </button>
                   </div>
                 </div>
@@ -573,35 +587,8 @@ export function SettingsDrawer() {
                 {dataMessage.text}
               </p>
             )}
-          </section>
 
-          <section className="settings-section" aria-labelledby="settings-demo-data">
-            <h3 id="settings-demo-data" className="settings-section-title">
-              Demo Data
-            </h3>
-            <p className="settings-note" style={{ marginTop: 0, marginBottom: '0.75rem' }}>
-              Populate the atlas with curated sample trips—including multi-country journeys, varied
-              date formats, stopover city routes, and travel notes—to showcase the site.
-            </p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleLoadMockClick}
-              >
-                Load sample trips
-              </button>
-              {trips.length > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-danger-ghost"
-                  onClick={() => setPendingAction({ type: 'clear-all' })}
-                >
-                  Clear all trips
-                </button>
-              )}
-            </div>
-            {statusMessage && (
+            {!showDemoData && statusMessage && (
               <p
                 role="status"
                 aria-live="polite"
@@ -612,6 +599,37 @@ export function SettingsDrawer() {
               </p>
             )}
           </section>
+
+          {showDemoData && (
+            <section className="settings-section" aria-labelledby="settings-demo-data">
+              <h3 id="settings-demo-data" className="settings-section-title">
+                Demo Data
+              </h3>
+              <p className="settings-note" style={{ marginTop: 0, marginBottom: '0.75rem' }}>
+                Populate the atlas with curated sample trips—including multi-country journeys,
+                varied date formats, stopover city routes, and travel notes—to showcase the site.
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleLoadMockClick}
+                >
+                  Load sample trips
+                </button>
+              </div>
+              {statusMessage && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="settings-note"
+                  style={{ color: 'var(--color-accent)', fontWeight: 500 }}
+                >
+                  {statusMessage}
+                </p>
+              )}
+            </section>
+          )}
 
           <section className="settings-section" aria-labelledby="settings-multiselect">
             <h3 id="settings-multiselect" className="settings-section-title">
@@ -624,13 +642,116 @@ export function SettingsDrawer() {
               the trip form.
             </p>
           </section>
+
+          {showDangerZone && (
+            <section
+              className="settings-section settings-danger-section"
+              aria-labelledby="settings-danger-zone"
+            >
+              <h3 id="settings-danger-zone" className="settings-section-title is-danger">
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                  <line x1="12" y1="9" x2="12" y2="13" />
+                  <line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+                Danger Zone
+              </h3>
+
+              <div className="settings-danger-card">
+                {showClearAllTrips && (
+                  <div className="settings-danger-item">
+                    <div className="settings-danger-title">Clear all trips</div>
+                    <p className="settings-danger-desc">
+                      Remove all {trips.length} saved {trips.length === 1 ? 'trip' : 'trips'} from{' '}
+                      {storageTargetLabel}. <strong>This action cannot be undone.</strong>
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-danger-outline settings-danger-btn"
+                      onClick={() => setPendingAction({ type: 'clear-all' })}
+                    >
+                      Clear all trips
+                    </button>
+                  </div>
+                )}
+
+                {showDeleteAccount && user && (
+                  <div className="settings-danger-item">
+                    <div className="settings-danger-title">Delete account &amp; cloud data</div>
+                    <p className="settings-danger-desc">
+                      Permanently delete your account ({user.email || 'Google account'}) and erase
+                      all synced trips, routes, notes, and settings from the cloud.{' '}
+                      <strong>This action cannot be undone.</strong>
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-danger-confirm settings-danger-btn"
+                      disabled={authLoading}
+                      onClick={() => setPendingAction({ type: 'delete-account' })}
+                    >
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M3 6h18" />
+                        <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                        <line x1="10" y1="11" x2="10" y2="17" />
+                        <line x1="14" y1="11" x2="14" y2="17" />
+                      </svg>
+                      Delete account
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
         </div>
       </aside>
 
       <ConfirmDeleteModal
         open={pendingAction !== null}
         title={confirmTitle}
+        eyebrow={
+          pendingAction?.type === 'delete-account' || pendingAction?.type === 'clear-all'
+            ? 'Permanent action'
+            : undefined
+        }
         description={confirmDescription}
+        tone={
+          pendingAction?.type === 'delete-account' || pendingAction?.type === 'clear-all'
+            ? 'danger'
+            : 'default'
+        }
+        cancelLabel={
+          pendingAction?.type === 'delete-account' || pendingAction?.type === 'clear-all'
+            ? 'Cancel'
+            : 'No'
+        }
+        confirmLabel={
+          pendingAction?.type === 'delete-account'
+            ? 'Delete permanently'
+            : pendingAction?.type === 'clear-all'
+              ? 'Clear all trips'
+              : 'Yes'
+        }
         onConfirm={handleConfirmAction}
         onCancel={() => setPendingAction(null)}
       />

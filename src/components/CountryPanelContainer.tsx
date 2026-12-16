@@ -3,13 +3,19 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { useAtlas } from '../state/AtlasContext';
-import { useRegisterMapPanel, useViewableMapRect } from '../state/MapPanelsContext';
+import {
+  useDockedMapPanels,
+  useRegisterMapPanel,
+  useViewableMapRect,
+} from '../state/MapPanelsContext';
 import {
   clampPanelPosition,
   computePopoverPosition,
@@ -17,7 +23,7 @@ import {
   type PopoverCoordinates,
 } from '../utils/popoverPosition';
 import type { PanelDock } from '../utils/viewableMap';
-import { getViewportSize, useIsSmallViewport } from '../utils/viewport';
+import { getViewportSize, useIsSmallViewport, useViewportSize } from '../utils/viewport';
 import { CountryPanelContent, type PanelDragHandlers } from './CountryPanelContent';
 
 function clampToViewport(
@@ -43,6 +49,7 @@ export function CountryPanelContainer() {
   const {
     selectedCountries,
     panelOpen,
+    settingsOpen,
     preferences,
     anchorBounds,
     panelDirty,
@@ -50,9 +57,12 @@ export function CountryPanelContainer() {
     setMobilePanelHeight,
     setPanelDirty,
     setPanelMode,
+    setPanelCollapsed,
     closeCountryPanel,
   } = useAtlas();
   const isSmallViewport = useIsSmallViewport();
+  const viewport = useViewportSize();
+  const dockedPanels = useDockedMapPanels();
   const viewableMapForPopover = useViewableMapRect('country-panel');
   const headingId = useId();
   const containerRef = useRef<HTMLElement | null>(null);
@@ -61,7 +71,6 @@ export function CountryPanelContainer() {
   const [popoverCoords, setPopoverCoords] = useState<PopoverCoordinates | null>(null);
   const [dragPosition, setDragPosition] = useState<{ left: number; top: number } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
-  const [isCollapsed, setIsCollapsed] = useState(false);
   const [dragAnnouncement, setDragAnnouncement] = useState('');
 
   const dragSessionRef = useRef<{
@@ -77,14 +86,16 @@ export function CountryPanelContainer() {
   const isVisible = panelOpen && selectedCountries.length > 0;
   const effectivePanelMode = isSmallViewport ? 'side-panel' : preferences.panelMode;
   const isPopover = effectivePanelMode === 'popover';
+  const isDraggable = isPopover && !isSmallViewport;
   const isCollapsible = isPopover || isSmallViewport;
+  const isCollapsed = isCollapsible && Boolean(preferences.panelCollapsed);
   const selectionKey = selectedCountries.map((c) => c.code).join(',');
 
-  // Reset manual drag position & collapsed state when switching country, closing, or switching mode
+  // Reset manual drag position when switching country, closing, or switching mode
+  // (collapsed state is intentionally persisted until the user clicks the chevron)
   useEffect(() => {
     setDragPosition(null);
     setIsDragging(false);
-    setIsCollapsed(false);
     dragSessionRef.current = null;
   }, [isVisible, effectivePanelMode, isSmallViewport, selectionKey]);
 
@@ -198,33 +209,36 @@ export function CountryPanelContainer() {
     };
   }, [movePanelTo]);
 
-  const handleDragPointerDown = useCallback((e: ReactPointerEvent<HTMLElement>) => {
-    if (e.button !== 0) return;
-    const target = e.target as HTMLElement;
-    const control = target.closest('button, input, select, textarea, a');
-    if (control && control !== e.currentTarget) return;
+  const handleDragPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
+      if (!isDraggable || e.button !== 0) return;
+      const target = e.target as HTMLElement;
+      const control = target.closest('button, input, select, textarea, a');
+      if (control && control !== e.currentTarget) return;
 
-    const containerEl = containerRef.current;
-    if (!containerEl) return;
+      const containerEl = containerRef.current;
+      if (!containerEl) return;
 
-    const rect = containerEl.getBoundingClientRect();
-    dragSessionRef.current = {
-      pointerId: e.pointerId,
-      offsetX: e.clientX - rect.left,
-      offsetY: e.clientY - rect.top,
-      startX: e.clientX,
-      startY: e.clientY,
-      moved: false,
-    };
+      const rect = containerEl.getBoundingClientRect();
+      dragSessionRef.current = {
+        pointerId: e.pointerId,
+        offsetX: e.clientX - rect.left,
+        offsetY: e.clientY - rect.top,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+      };
 
-    if (typeof e.currentTarget.setPointerCapture === 'function') {
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore synthetic pointerId errors in non-browser test environments
+      if (typeof e.currentTarget.setPointerCapture === 'function') {
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore synthetic pointerId errors in non-browser test environments
+        }
       }
-    }
-  }, []);
+    },
+    [isDraggable],
+  );
 
   const handleDragLostCapture = useCallback(() => {
     dragSessionRef.current = null;
@@ -233,6 +247,7 @@ export function CountryPanelContainer() {
 
   const handleDragKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+      if (!isDraggable) return;
       const step = 20;
       const deltas: Record<string, [number, number, string]> = {
         ArrowLeft: [-step, 0, 'Panel moved left'],
@@ -252,7 +267,7 @@ export function CountryPanelContainer() {
       movePanelTo(baseLeft + delta[0], baseTop + delta[1]);
       announceMove(delta[2]);
     },
-    [announceMove, dragPosition, movePanelTo],
+    [announceMove, dragPosition, isDraggable, movePanelTo],
   );
 
   const dragHandlers: PanelDragHandlers = {
@@ -286,18 +301,18 @@ export function CountryPanelContainer() {
     }
   }, [handleRequestClose, isPopover, isVisible, popoverDismissRequest]);
 
-  // Global Escape handler
+  // Global Escape handler (yield to Settings drawer when Settings is open on top)
   useEffect(() => {
     if (!isVisible) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !settingsOpen) {
         e.preventDefault();
         handleRequestClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleRequestClose, isVisible]);
+  }, [handleRequestClose, isVisible, settingsOpen]);
 
   // Anchored Popover: position strictly OUTSIDE the selected country/region's bounding box
   const recalculatePopover = useCallback(() => {
@@ -358,12 +373,33 @@ export function CountryPanelContainer() {
       ? 'right'
       : 'floating';
 
+  // Shift right-docked Side Panel left when the right-side Settings drawer is open
+  const sidePanelShiftPx = useMemo(() => {
+    if (!isVisible || panelDock !== 'right') return 0;
+    const settingsPanel = dockedPanels.find(
+      (panel) => panel.id === 'settings-drawer' && panel.dock === 'right',
+    );
+    if (!settingsPanel) return 0;
+
+    const vw = viewport.width;
+    const baseRight = 20;
+    const panelGap = 16;
+    const settingsOccupiedRight = Math.max(0, vw - settingsPanel.rect.left);
+    const desiredRight = settingsOccupiedRight + panelGap;
+    const measuredWidth = containerRef.current?.offsetWidth ?? 0;
+    const panelWidth = measuredWidth > 0 ? measuredWidth : Math.min(410, Math.max(0, vw - 32));
+    const maxRight = Math.max(baseRight, vw - panelWidth - 16);
+    const targetRight = Math.min(desiredRight, maxRight);
+    return Math.max(0, Math.round(targetRight - baseRight));
+  }, [dockedPanels, isVisible, panelDock, viewport.width]);
+
   useRegisterMapPanel({
     id: 'country-panel',
     active: isVisible,
     ref: containerRef,
     dock: panelDock,
-    layoutKey: `${panelDock}:${resolvedLeft ?? 'auto'}:${resolvedTop ?? 'auto'}:${
+    rectOffsetX: panelDock === 'right' ? -sidePanelShiftPx : 0,
+    layoutKey: `${panelDock}:${resolvedLeft ?? 'auto'}:${resolvedTop ?? 'auto'}:${sidePanelShiftPx}:${
       isCollapsible && isCollapsed ? 1 : 0
     }:${selectionKey}`,
     getFallbackRect: () => {
@@ -410,19 +446,12 @@ export function CountryPanelContainer() {
 
   if (!isVisible) return liveRegion;
 
-  const style = isPopover
+  const style: CSSProperties | undefined = isPopover
     ? resolvedLeft !== undefined && resolvedTop !== undefined
       ? { left: `${resolvedLeft}px`, top: `${resolvedTop}px` }
       : { left: '50%', top: '76px', transform: 'translateX(-50%)' }
-    : dragPosition
-      ? {
-          left: `${dragPosition.left}px`,
-          top: `${dragPosition.top}px`,
-          right: 'auto',
-          bottom: 'auto',
-          insetInlineEnd: 'auto',
-          maxHeight: 'calc(100dvh - 92px)',
-        }
+    : sidePanelShiftPx > 0
+      ? ({ '--panel-shift-x': `${sidePanelShiftPx}px` } as CSSProperties)
       : undefined;
 
   // Single unified <aside> preserves all unsaved form state when switching Popover <-> Side Panel
@@ -436,8 +465,10 @@ export function CountryPanelContainer() {
         data-placement={isPopover ? popoverCoords?.placement ?? 'right' : undefined}
         data-collapsed={isCollapsible ? (isCollapsed ? 'true' : 'false') : undefined}
         className={`panel-shell ${isPopover ? 'panel-popover' : 'panel-side'} ${
-          isDragging ? 'is-dragging' : ''
-        } ${dragPosition ? 'is-dragged' : ''} ${isCollapsible && isCollapsed ? 'is-collapsed' : ''}`}
+          isDraggable && isDragging ? 'is-dragging' : ''
+        } ${isDraggable && dragPosition ? 'is-dragged' : ''} ${
+          sidePanelShiftPx > 0 ? 'is-shifted' : ''
+        } ${isCollapsed ? 'is-collapsed' : ''}`}
         style={isSmallViewport ? undefined : style}
       >
         <CountryPanelContent
@@ -447,10 +478,10 @@ export function CountryPanelContainer() {
           panelMode={effectivePanelMode}
           canSwitchPanelMode={!isSmallViewport}
           onSwitchPanelMode={setPanelMode}
-          dragHandlers={isSmallViewport ? undefined : dragHandlers}
+          dragHandlers={isDraggable ? dragHandlers : undefined}
           collapsible={isCollapsible}
-          isCollapsed={isCollapsible && isCollapsed}
-          onToggleCollapse={() => setIsCollapsed((c) => !c)}
+          isCollapsed={isCollapsed}
+          onToggleCollapse={() => setPanelCollapsed(!isCollapsed)}
           dirtyPromptVisible={dirtyPromptVisible}
           onDirtyChange={setPanelDirty}
           onDismissDirtyPrompt={() => setDirtyPromptVisible(false)}

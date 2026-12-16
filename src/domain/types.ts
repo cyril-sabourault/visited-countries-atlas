@@ -42,6 +42,7 @@ export interface TripInput {
 
 export interface AtlasPreferences {
   panelMode: PanelMode;
+  panelCollapsed?: boolean;
   showAntarctica: boolean;
   mapProjection: MapProjectionMode;
 }
@@ -53,6 +54,7 @@ export interface SyncedAtlasPreferences {
 
 export interface DeviceAtlasPreferences {
   panelMode: PanelMode;
+  panelCollapsed?: boolean;
 }
 
 export interface AuthUser {
