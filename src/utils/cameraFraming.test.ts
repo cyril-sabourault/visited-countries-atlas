@@ -10,6 +10,7 @@ import {
   computeFlatMinZoom,
   computeFlatTranslateExtent,
   computeFlatZoomAroundViewableCenter,
+  computeGlobeDragSensitivity,
   computeGlobeFocusBaseScale,
   computeGlobeFocusForPoints,
   computeGlobePanelOffset,
@@ -661,5 +662,53 @@ describe('cameraFraming helpers', () => {
     const compactFitScale = Math.min(compactViewport.width / mapW, compactViewport.height / mapH);
     const compactMetrics = computeStopoverMarkerMetrics(3, mapW, mapH, compactViewport);
     expect(compactMetrics.labelFontSize * 3 * compactFitScale).toBeGreaterThanOrEqual(11);
+  });
+
+  it('compensates 3D globe drag sensitivity for narrow fitScale on small-width screens while preserving desktop speed', () => {
+    const mapW = 1200;
+    const mapH = 640;
+    const baseScale = 278;
+
+    // Desktop (>= 1200x640, fitScale >= 1): unchanged (0.32 * baseScale) / globeScale
+    const desktopViewport = { width: 1440, height: 900 };
+    const desktopGlobeScale = computeDefaultGlobeScale(mapW, mapH, desktopViewport, 150, 7600);
+    const desktopSensitivity = computeGlobeDragSensitivity(
+      desktopGlobeScale,
+      baseScale,
+      mapW,
+      mapH,
+      desktopViewport,
+    );
+    expect(desktopSensitivity).toBeCloseTo((0.32 * baseScale) / desktopGlobeScale, 5);
+
+    // Small-width phone (390x844, fitScale = 0.325): compensates for fitScale so dragging matches desktop feel
+    const mobileViewport = { width: 390, height: 844 };
+    const mobileFitScale = Math.min(mobileViewport.width / mapW, mobileViewport.height / mapH);
+    const mobileGlobeScale = computeDefaultGlobeScale(mapW, mapH, mobileViewport, 150, 7600);
+    const mobileSensitivity = computeGlobeDragSensitivity(
+      mobileGlobeScale,
+      baseScale,
+      mapW,
+      mapH,
+      mobileViewport,
+    );
+    const uncompensatedMobileSensitivity = (0.32 * baseScale) / mobileGlobeScale;
+
+    expect(mobileSensitivity).toBeCloseTo(uncompensatedMobileSensitivity / mobileFitScale, 5);
+    expect(mobileSensitivity).toBeGreaterThan(uncompensatedMobileSensitivity * 3);
+    // Keeps a consistent ~1.55x of 1:1 surface tracking (57.2958 / renderedRadiusPx)
+    const renderedRadiusPx = mobileGlobeScale * mobileFitScale;
+    const oneToOneDegPerPx = (180 / Math.PI) / renderedRadiusPx;
+    expect(mobileSensitivity / oneToOneDegPerPx).toBeCloseTo(1.5526, 2);
+
+    // Zooming in on mobile scales sensitivity proportionally to the new rendered radius
+    const zoomedMobileSensitivity = computeGlobeDragSensitivity(
+      mobileGlobeScale * 2,
+      baseScale,
+      mapW,
+      mapH,
+      mobileViewport,
+    );
+    expect(zoomedMobileSensitivity).toBeCloseTo(mobileSensitivity / 2, 5);
   });
 });

@@ -937,3 +937,30 @@ export function computeStopoverMarkerMetrics(
     labelOffsetY: screenLabelSize * 0.34 * invScale,
   };
 }
+
+/**
+ * Computes 3D globe drag rotation sensitivity (in degrees per CSS pixel of pointer movement).
+ *
+ * Because the map `<svg>` scales its `viewBox` uniformly by `fitScale = min(vw/mapW, vh/mapH)`,
+ * `globeScale` is expressed in SVG viewBox units while pointer deltas (`dx`, `dy`) are in CSS
+ * pixels. On small-width screens where `fitScale < 1` (e.g. ~0.325 on a 390px phone),
+ * `globeScale` is much larger to render the same CSS-pixel globe radius; compensating for
+ * `fitScale < 1` keeps finger browsing responsive (~1.55x of 1:1 surface tracking) across
+ * narrow viewports and zoom levels while keeping desktop (`fitScale >= 1`) sensitivity unchanged.
+ */
+export function computeGlobeDragSensitivity(
+  globeScale: number,
+  baseGlobeScale: number,
+  mapWidth: number,
+  mapHeight: number,
+  viewport: ViewportRect,
+): number {
+  const safeScale = globeScale > 0 ? globeScale : baseGlobeScale;
+  const safeW = viewport.width > 0 ? viewport.width : mapWidth;
+  const safeH = viewport.height > 0 ? viewport.height : mapHeight;
+  const rawFitScale =
+    mapWidth > 0 && mapHeight > 0 ? Math.min(safeW / mapWidth, safeH / mapHeight) : 1;
+  const effectiveFitScale = rawFitScale > 0 ? Math.max(0.15, Math.min(1, rawFitScale)) : 1;
+
+  return (0.32 * baseGlobeScale) / (safeScale * effectiveFitScale);
+}

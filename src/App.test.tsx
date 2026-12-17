@@ -1713,4 +1713,54 @@ describe('World Atlas Phase 1 E2E flows', () => {
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
     }
   });
+
+  it('rotates the 3D globe responsively when dragging with a finger on small-width screens', async () => {
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+
+    const makeTouchPointer = (type: string, pointerId: number, clientX: number, clientY: number) => {
+      const evt = new MouseEvent(type, { bubbles: true, button: 0, clientX, clientY });
+      Object.defineProperty(evt, 'pointerId', { value: pointerId });
+      Object.defineProperty(evt, 'pointerType', { value: 'touch' });
+      return evt;
+    };
+
+    const getFirstPathX = (el: Element | null): number => {
+      const d = el?.getAttribute('d') ?? '';
+      const m = d.match(/M\s*(-?\d+(?:\.\d+)?)/);
+      return m ? Number(m[1]) : Number.NaN;
+    };
+
+    try {
+      const repo = createLocalStorageRepository(createMemoryStorage());
+      repo.save({
+        schemaVersion: 1,
+        trips: [],
+        preferences: { panelMode: 'popover', showAntarctica: false, mapProjection: 'globe' },
+      });
+
+      const { container } = render(<App repository={repo} />);
+      const svg = container.querySelector('svg.map-svg')!;
+      const beforeX = getFirstPathX(container.querySelector('path[data-country-code="FRA"]'));
+      expect(Number.isFinite(beforeX)).toBe(true);
+
+      // Drag finger 120px right across the 390px phone screen (initial step crosses 4px drag threshold)
+      svg.dispatchEvent(makeTouchPointer('pointerdown', 1, 100, 300));
+      window.dispatchEvent(makeTouchPointer('pointermove', 1, 108, 300));
+      window.dispatchEvent(makeTouchPointer('pointermove', 1, 228, 300));
+
+      await waitFor(() => {
+        const afterX = getFirstPathX(container.querySelector('path[data-country-code="FRA"]'));
+        // At ~0.251 deg/px over 120px (~30 deg), France shifts ~100+ SVG units (vs ~30 units uncompensated)
+        expect(afterX - beforeX).toBeGreaterThan(80);
+      });
+
+      window.dispatchEvent(makeTouchPointer('pointerup', 1, 228, 300));
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight });
+    }
+  });
 });

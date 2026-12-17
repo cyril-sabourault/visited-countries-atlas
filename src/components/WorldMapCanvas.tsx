@@ -30,6 +30,7 @@ import {
   computeFlatMinZoom,
   computeFlatTranslateExtent,
   computeFlatZoomAroundViewableCenter,
+  computeGlobeDragSensitivity,
   computeGlobeFocusBaseScale,
   computeGlobeFocusForPoints,
   computeGlobePanelOffset,
@@ -855,6 +856,15 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
     const svgEl = svgRef.current;
     if (!svgEl || !isGlobe) return;
 
+    const getGlobeViewport = (): { width: number; height: number } => {
+      const rect = svgEl.getBoundingClientRect();
+      const hasRect = rect.width > 0 && rect.height > 0;
+      return {
+        width: hasRect ? rect.width : window.innerWidth || worldMap.width,
+        height: hasRect ? rect.height : window.innerHeight || worldMap.height,
+      };
+    };
+
     const getGlobeCursorOffsetSvg = (clientX: number, clientY: number): { dx: number; dy: number } | null => {
       const rect = svgEl.getBoundingClientRect();
       const hasRect = rect.width > 0 && rect.height > 0;
@@ -986,7 +996,13 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         }
 
         if (Math.hypot(dx, dy) > 0.25) {
-          const sensitivity = (0.32 * BASE_GLOBE_SCALE) / globeScaleRef.current;
+          const sensitivity = computeGlobeDragSensitivity(
+            globeScaleRef.current,
+            BASE_GLOBE_SCALE,
+            worldMap.width,
+            worldMap.height,
+            getGlobeViewport(),
+          );
           const [curLon, curLat] = globeRotationRef.current;
           globeRotationRef.current = [
             normalizeLongitude(curLon + dx * sensitivity),
@@ -1019,7 +1035,13 @@ export const WorldMapCanvas = forwardRef<WorldMapHandle>(function WorldMapCanvas
         setHoverPill(null);
       }
 
-      const sensitivity = (0.32 * BASE_GLOBE_SCALE) / globeScaleRef.current;
+      const sensitivity = computeGlobeDragSensitivity(
+        globeScaleRef.current,
+        BASE_GLOBE_SCALE,
+        worldMap.width,
+        worldMap.height,
+        getGlobeViewport(),
+      );
       const [curLon, curLat] = globeRotationRef.current;
       const nextRot: [number, number] = [
         normalizeLongitude(curLon + dx * sensitivity),
